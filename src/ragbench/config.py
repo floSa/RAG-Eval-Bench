@@ -151,7 +151,7 @@ class GenerationConfig(_Frozen):
     # rejection (savoir dire "je ne sais pas").
     allow_abstain: bool = True
     # Raisonnement explicite du modele (« thinking »).
-    #   None  = on laisse le modele decider
+    #   None  = coupe (comme False, cf. llm.thinking_body)
     #   False = desactive
     #   True  = force
     # Variable experimentale a part entiere : sur gemma4:e4b, le desactiver
@@ -159,10 +159,8 @@ class GenerationConfig(_Frozen):
     # Reste a savoir ce que ca coute en justesse — c'est precisement ce que
     # le banc doit mesurer, pas ce qu'on doit supposer.
     #
-    # Limite technique : Ollama n'honore ce reglage que sur son endpoint
-    # NATIF /api/chat. Son endpoint OpenAI-compatible ignore le champ
-    # silencieusement tout en facturant les tokens de reflexion. Cf.
-    # llm.LLMClient._complete_ollama_native.
+    # Transmis au service central par requete, dans
+    # extra_body.chat_template_kwargs.enable_thinking. Cf. llm.thinking_body.
     thinking: bool | None = None
 
 

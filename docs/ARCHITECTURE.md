@@ -210,7 +210,7 @@ autorisation, ni chiffrement — et n'est pas destiné à être exposé sur un r
 |---|---|---|
 | Aucun appel réseau sortant à l'exécution | ✅ | Le corpus et les réponses ne quittent pas la machine |
 | `.env` hors du suivi git | ✅ | Il contenait les identifiants de la base ; retiré du suivi en phase 0 |
-| Secrets applicatifs | ✅ | Aucun : `LLM_API_KEY` (clé du service central) vit dans `.env`, non suivi par git ; `.env.example` ne contient aucun secret |
+| Secrets applicatifs | ✅ | Aucun : `LLM_API_KEY` (clé propre de l'application sur le service central) vit dans `.env`, non suivi par git ; `.env.example` ne contient aucun secret |
 | Réseau `llm-net` en `external` | ✅ | Un seul compose propriétaire du réseau |
 | Authentification sur le tableau de bord | ❌ | Streamlit sur 8502 sans mot de passe — à ne pas exposer hors de la machine |
 | Mot de passe Postgres | ❌ | `postgres`/`postgres` par défaut dans `.env.example` — acceptable en local, à changer pour tout autre usage |

@@ -118,16 +118,25 @@ Détail complet dans [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 **Prérequis** : le service LLM central (dépôt `LLM-Service`) doit tourner : il fournit
 l'API sur `http://127.0.0.1:8080/v1` et le réseau Docker `llm-net`. Alias utilisés :
 `chat` (génération et juge, Qwen3.5-4B), `embed` (bge-m3, **1024 dimensions**),
-`rerank` (bge-reranker-v2-m3). La clé est la valeur de `LITELLM_MASTER_KEY` dans le
-`.env` de `LLM-Service` : à copier dans le `.env` de ce projet (non suivi par git).
+`rerank` (bge-reranker-v2-m3). La clé est la clé propre de l'application (jamais la clé
+maîtresse de `LLM-Service`), écrite dans le `.env` de ce projet (non suivi par git) par
+`cle.sh creer` (procédure : `LLM-Service/docs/brancher-une-application.md`).
 
 ```bash
 docker compose up -d db
 uv sync --extra ui
 cp .env.example .env
+~/mes_projets/Projet-IA/LLM-Service/scripts/cle.sh creer rag-eval-bench \
+  --dans "$PWD/.env" --noms LLM_BASE_URL,LLM_API_KEY --hote
 uv run ragbench db init
 uv run ragbench doctor
 ```
+
+Révocation : `scripts/cle.sh revoquer rag-eval-bench` ; consommation :
+`scripts/cle.sh consommation` (depuis le dépôt `LLM-Service`). Essai réel du 14/11/2026
+avec la clé propre `rag-eval-bench` :
+`LLMClient().complete('Dis bonjour en un mot.', model='chat', max_tokens=50, thinking=False)`
+→ « Bonjour », 533 ms.
 
 `doctor` doit afficher Postgres, l'extension `vector` et la liste des modèles. Le lancer
 avant toute campagne : découvrir à la question 400 qu'un modèle manque coûte une heure
@@ -179,7 +188,7 @@ central ne le sert pas).
 | `DB_USER` / `DB_PASSWORD` | `postgres` / `postgres` | Identifiants. À changer hors usage local |
 | `DB_NAME` | `ragbench` | Base cible, créée par `ragbench db init` |
 | `LLM_BASE_URL` | `http://127.0.0.1:8080/v1` | Endpoint OpenAI-compatible. `http://llm-central:8080/v1` dans `llm-net` |
-| `LLM_API_KEY` | *(vide)* | **Obligatoire** : `LITELLM_MASTER_KEY` du service central. Dans `.env` uniquement |
+| `LLM_API_KEY` | *(vide)* | **Obligatoire** : clé propre `rag-eval-bench` (`LLM-Service/scripts/cle.sh creer`), jamais la clé maîtresse. Dans `.env` uniquement |
 | `LLM_CONCURRENCY` | `4` | Appels LLM simultanés. Demander plus que le service central n'absorbe ne fait que remplir sa file |
 | `LLM_TIMEOUT_S` | `180` | Délai d'expiration par appel |
 | `LLM_MAX_RETRIES` | `3` | Tentatives avant échec, avec repli exponentiel |

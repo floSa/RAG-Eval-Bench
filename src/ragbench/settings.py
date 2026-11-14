@@ -49,7 +49,7 @@ class Settings:
     # --- Serveur d'inference --------------------------------------------
     # Une seule URL, OpenAI-compatible : le service LLM central (LiteLLM,
     # http://127.0.0.1:8080/v1 depuis l'hote, http://llm-central:8080/v1 dans
-    # llm-net). Cle obligatoire (LITELLM_MASTER_KEY du service) dans .env.
+    # llm-net). Cle obligatoire (cle propre, cle.sh creer) dans .env.
     llm_base_url: str = field(
         default_factory=lambda: _env("LLM_BASE_URL", "http://127.0.0.1:8080/v1")
     )
