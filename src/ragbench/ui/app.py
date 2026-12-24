@@ -20,7 +20,7 @@ import random
 import pandas as pd
 import streamlit as st
 
-from ragbench import runner
+from ragbench import runner, stats
 from ragbench.ui import data
 
 st.set_page_config(page_title="Banc d'evaluation RAG", page_icon="📐", layout="wide")
@@ -133,6 +133,8 @@ with tab_compare:
     if run_a == run_b:
         st.info("Choisir deux runs differents.")
     else:
+        for warning in runner.comparability_warnings(int(run_a), int(run_b)):
+            st.warning(warning)
         table = data.comparison_table(int(run_a), int(run_b))
         if table.empty:
             st.warning("Aucune metrique commune aux deux runs.")
@@ -140,32 +142,18 @@ with tab_compare:
             st.dataframe(
                 table.style.format(
                     {"A": "{:.4f}", "B": "{:.4f}", "ecart": "{:+.4f}",
-                     "ic_bas": "{:+.4f}", "ic_haut": "{:+.4f}", "p": "{:.3f}"}
-                ).map(
-                    lambda v: "color: #2e7d32" if v is True else ("color: #999" if v is False else ""),
-                    subset=["concluant"],
+                     "ic_bas": "{:+.4f}", "ic_haut": "{:+.4f}", "p": "{:.3f}",
+                     "p_holm": "{:.3f}", "ecart_visible": "{:.3f}"}
                 ),
                 width="stretch", hide_index=True,
             )
-
-            n_sig = int(table["concluant"].sum())
             st.caption(
-                f"{n_sig} ecart(s) sur {len(table)} dont l'intervalle de confiance exclut zero. "
-                f"Attention : avec {len(table)} comparaisons a 5 %, environ "
-                f"{len(table) * 0.05:.1f} faux positif(s) sont attendus par hasard seul. "
-                "Un ecart isole parmi beaucoup de metriques merite d'etre reteste."
+                "**B meilleur / moins bon** : l'intervalle et la p-value corrigee (Holm) "
+                "concordent. "
+                + " ".join(f"**{k}** : {v}." for k, v in stats.OUTCOMES.items())
+                + " Marge : ± 0,05. **ecart_visible** : le plus petit ecart que ce nombre "
+                "de questions laisse voir 8 fois sur 10."
             )
-
-            concluants = table[table["concluant"]]
-            if not concluants.empty:
-                st.markdown("**Ecarts concluants**")
-                for _, r in concluants.iterrows():
-                    sens = "meilleur" if r["ecart"] > 0 else "moins bon"
-                    st.markdown(
-                        f"- `{r['metrique']}` : B est **{sens}** de {abs(r['ecart']):.4f} "
-                        f"(IC95 [{r['ic_bas']:+.4f}, {r['ic_haut']:+.4f}], p={r['p']:.3f}, "
-                        f"{int(r['B_gagne'])} questions gagnees / {int(r['A_gagne'])} perdues)"
-                    )
 
 
 # =====================================================================

@@ -8,8 +8,8 @@ d'un onglet de navigateur ouvert.
 from __future__ import annotations
 
 import asyncio
-import math
 import json
+import math
 from pathlib import Path
 
 import typer
@@ -19,7 +19,7 @@ from rich.progress import BarColumn, Progress, TextColumn, TimeElapsedColumn
 from rich.table import Table
 
 from . import datasets as ds
-from . import db, evaluators, runner
+from . import db, evaluators, runner, stats
 from .config import PipelineConfig
 from .llm import LLMClient, probe
 from .settings import settings
@@ -657,9 +657,16 @@ def show_run(run_id: int) -> None:
 def compare_runs(
     run_a: int,
     run_b: int,
-    metric: str = typer.Option("", help="Une seule metrique, format evaluateur/metrique."),
+    metric: str = typer.Option(
+        "", help="Une seule metrique, format evaluateur/metrique. A choisir AVANT de "
+                 "regarder les resultats : c'est ce qui dispense de corriger la p-value."),
+    margin: float = typer.Option(
+        0.05, "--marge", help="Ecart juge sans importance pratique."),
 ) -> None:
     """Compare deux runs par test apparie sur les memes questions."""
+    for warning in runner.comparability_warnings(run_a, run_b):
+        console.print(f"[yellow]! {escape(warning)}[/]")
+
     if metric:
         evaluator, _, name = metric.partition("/")
         results = [runner.compare(run_a, run_b, evaluator=evaluator, metric=name)]
@@ -670,19 +677,16 @@ def compare_runs(
         console.print("[yellow]aucune metrique commune aux deux runs[/]")
         return
 
-    table = Table("Metrique", "A", "B", "Ecart", "IC 95 % de l'ecart", "p", "n", "Verdict")
-    n_significant = 0
-    n_borderline = 0
+    table = Table(
+        "Metrique", "A", "B", "Ecart B-A", "IC 95 % de l'ecart", "p", "p Holm", "n",
+        "Ecart visible", "Conclusion",
+    )
+    colours = {"B meilleur": "green", "B moins bon": "red", "a la limite": "yellow"}
+    seen = []
     for res in results:
         c = res.comparison
-        if c.borderline:
-            n_borderline += 1
-            verdict = "[yellow]limite[/]"
-        elif c.significant:
-            n_significant += 1
-            verdict = "[green]oui[/]"
-        else:
-            verdict = "[dim]non[/]"
+        outcome = res.outcome(margin)
+        seen.append(outcome)
         table.add_row(
             escape(f"{res.evaluator}/{res.metric}"),
             f"{c.mean_a:.4f}",
@@ -690,21 +694,20 @@ def compare_runs(
             f"{c.delta:+.4f}",
             f"[{c.ci_low:+.4f}, {c.ci_high:+.4f}]",
             f"{c.p_value:.3f}",
+            f"{res.p_adjusted:.3f}",
             str(c.n_pairs),
-            verdict,
+            f"{c.detectable:.3f}",
+            f"[{colours.get(outcome, 'dim')}]{outcome}[/]",
         )
     console.print(table)
+    for outcome, meaning in stats.OUTCOMES.items():
+        if outcome in seen:
+            console.print(f"[dim]{outcome} : {meaning} (marge ± {margin:g})[/]"
+                          if "marge" in meaning else f"[dim]{outcome} : {meaning}[/]")
     console.print(
-        f"[dim]{n_significant}/{len(results)} ecarts concluants. "
-        f"Avec {len(results)} comparaisons a 5 %, environ "
-        f"{len(results) * 0.05:.1f} faux positif(s) sont attendus par hasard.[/]"
+        "[dim]Ecart visible : le plus petit ecart que ce nombre de questions laisse voir "
+        "8 fois sur 10.[/]"
     )
-    if n_borderline:
-        console.print(
-            f"[yellow]{n_borderline} ecart(s) « limite » : l'intervalle de confiance "
-            f"et la p-value ne concordent pas. A reproduire sur un echantillon plus "
-            f"grand avant d'en tirer une decision.[/]"
-        )
 
     dropped = max((r.n_dropped_a + r.n_dropped_b) for r in results)
     if dropped:

@@ -216,3 +216,24 @@ def test_ex_aequo_ranges_toujours_dans_le_meme_ordre(runs, cfg):
         conn.execute("UPDATE chunks SET ordinal = ordinal WHERE id % 3 = 0")
         ids = [c.chunk_id for c in _lexical(conn, index, "headquarters", 10)]
     assert len(ids) == 10 and ids == sorted(ids)
+
+
+def test_deux_runs_identiques_pas_de_gagnant(runs, cli, cfg):
+    jumeau = campagne(cfg, config("k5-bis", top_k=5)).run_id
+    noter(cfg, jumeau)
+    conclusions = {r.outcome() for r in runner.compare_all(runs["k5"], jumeau, settings=cfg)}
+    # « indecis » reste possible la ou il y a peu de questions (16 sans reponse).
+    assert conclusions == {"equivalents", "indecis"}
+    sortie = cli("compare", runs["k5"], jumeau, "--metric", "native.answer/contains")
+    assert "meme configuration des deux cotes" in sortie
+    assert "equivalents" in sortie
+
+
+def test_modele_change_derriere_l_alias(runs, cfg, llm):
+    llm.modele_servi = "faux-2"
+    try:
+        autre = campagne(cfg, config("k5", top_k=5), limit=5).run_id
+    finally:
+        llm.modele_servi = "faux-1"
+    alertes = runner.comparability_warnings(runs["k5"], autre, settings=cfg)
+    assert any("faux-1 puis faux-2" in a for a in alertes)

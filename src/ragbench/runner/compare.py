@@ -142,8 +142,66 @@ class ComparisonResult:
     comparison: stats.Comparison
     n_dropped_a: int
     n_dropped_b: int
-    mcnemar: tuple[int, int, float] | None = None
-    binary: bool = False
+    # p-value corrigee par Holm quand plusieurs metriques sont comparees.
+    p_adjusted: float = float("nan")
+
+    def outcome(self, margin: float = 0.05) -> str:
+        return self.comparison.outcome(
+            margin=margin, p_adjusted=self.p_adjusted,
+            higher_is_better=self.metric not in LOWER_IS_BETTER,
+        )
+
+
+# Metriques dont une hausse est une mauvaise nouvelle.
+LOWER_IS_BETTER = {"false_abstention"}
+
+
+def comparability_warnings(
+    run_a: int, run_b: int, *, settings: Settings | None = None
+) -> list[str]:
+    """Raisons de ne pas attribuer l'ecart a la seule configuration."""
+    settings = settings or default_settings
+    with db.connect(settings) as conn:
+        a, b = (
+            conn.execute(
+                "SELECT r.*, c.payload FROM runs r JOIN configs c ON c.hash = r.config_hash "
+                "WHERE r.id = %s", (run_id,),
+            ).fetchone()
+            for run_id in (run_a, run_b)
+        )
+    out: list[str] = []
+    for name, run in (("A", a), ("B", b)):
+        if run is None:
+            raise ValueError(f"run {run_a if name == 'A' else run_b} introuvable")
+        if run["status"] != "completed":
+            out.append(f"run {name} en statut {run['status']} : campagne incomplete")
+        if run["n_failed"]:
+            out.append(
+                f"run {name} : {run['n_failed']}/{run['n_questions']} questions en echec "
+                "(les pannes sont ecartees de la comparaison)"
+            )
+    if a["config_hash"] == b["config_hash"]:
+        out.append("meme configuration des deux cotes : l'ecart mesure le bruit du banc")
+    if a["payload"]["models"]["judge"] != b["payload"]["models"]["judge"]:
+        out.append(
+            "juges differents : les metriques jugees ne se comparent pas "
+            "(renoter les deux runs avec le meme -o judge=…)"
+        )
+    pa, pb = a.get("provenance") or {}, b.get("provenance") or {}
+    for key, label in (
+        ("corpus_hash", "le corpus a change entre les deux runs"),
+        ("prompt_version", "le texte des prompts a change entre les deux runs"),
+    ):
+        if pa.get(key) and pb.get(key) and pa[key] != pb[key]:
+            out.append(label)
+    served_a, served_b = pa.get("models_served") or {}, pb.get("models_served") or {}
+    for alias in sorted(set(served_a) & set(served_b)):
+        if served_a[alias] != served_b[alias]:
+            out.append(
+                f"« {alias} » n'est pas le meme modele : {', '.join(served_a[alias])} "
+                f"puis {', '.join(served_b[alias])}"
+            )
+    return out
 
 
 def compare(
@@ -172,20 +230,16 @@ def compare(
             f"'{evaluator}/{metric}'"
         )
 
-    # Metrique binaire : McNemar est alors plus adapte que le bootstrap,
-    # parce que seules les questions discordantes portent de l'information.
-    binary = all(v in (0.0, 1.0) for v in values_a + values_b)
-
+    comparison = stats.paired_bootstrap(values_a, values_b)
     return ComparisonResult(
         metric=metric,
         evaluator=evaluator,
         run_a=run_a,
         run_b=run_b,
-        comparison=stats.paired_bootstrap(values_a, values_b),
+        comparison=comparison,
         n_dropped_a=len(sa.by_question) - len(common),
         n_dropped_b=len(sb.by_question) - len(common),
-        mcnemar=stats.mcnemar(values_a, values_b) if binary else None,
-        binary=binary,
+        p_adjusted=comparison.p_value,
     )
 
 
@@ -194,12 +248,10 @@ def compare_all(
 ) -> list[ComparisonResult]:
     """Compare toutes les metriques par question communes aux deux runs.
 
-    Avertissement de lecture : enchainer N comparaisons multiplie les
-    chances qu'au moins une ressorte « significative » par hasard. Avec 15
-    metriques a 5 %, on en attend environ une fausse. L'UI et la CLI
-    signalent ce compte plutot que de corriger en silence — une correction
-    de Bonferroni sur des metriques fortement correlees entre elles serait
-    trop conservatrice.
+    Enchainer 15 a 20 comparaisons fait ressortir un gagnant par hasard : la
+    p-value est donc corrigee par Holm sur l'ensemble. C'est prudent quand les
+    metriques se ressemblent (recall@3, recall@5…) ; pour decider sur UNE
+    metrique choisie d'avance, appeler compare(), qui n'a rien a corriger.
     """
     settings = settings or default_settings
     with db.connect(settings) as conn:
@@ -212,6 +264,10 @@ def compare_all(
             out.append(compare(run_a, run_b, evaluator=evaluator, metric=metric, settings=settings))
         except ValueError:
             continue
+    for res, p in zip(
+        out, stats.holm([r.comparison.p_value for r in out]), strict=True
+    ):
+        res.p_adjusted = p
     return out
 
 
@@ -410,5 +466,5 @@ def leaderboard(
                 }
             )
 
-    rows.sort(key=lambda r: r["mean"], reverse=True)
+    rows.sort(key=lambda r: r["mean"], reverse=metric not in LOWER_IS_BETTER)
     return rows

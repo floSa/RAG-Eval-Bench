@@ -95,18 +95,13 @@ def comparison_table(run_a: int, run_b: int) -> pd.DataFrame:
                 "ic_bas": c.ci_low,
                 "ic_haut": c.ci_high,
                 "p": c.p_value,
+                "p_holm": res.p_adjusted,
                 "n": c.n_pairs,
                 "B_gagne": c.n_better,
                 "A_gagne": c.n_worse,
                 "ex_aequo": c.n_tied,
-                # Trois etats et non deux : « limite » signale que
-                # l'intervalle bootstrap et le test de permutation ne
-                # concordent pas. C'est la zone ou l'on decide a tort avec
-                # assurance, elle merite son propre libelle.
-                "verdict": (
-                    "limite" if c.borderline else ("concluant" if c.significant else "non")
-                ),
-                "concluant": c.significant and not c.borderline,
+                "ecart_visible": c.detectable,
+                "conclusion": res.outcome(),
             }
         )
     return pd.DataFrame(rows)
