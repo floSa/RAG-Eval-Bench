@@ -1,6 +1,7 @@
 # Lu en local et dans l'image Docker.
 [browser]
 gatherUsageStats = false   # sinon Streamlit envoie des statistiques a son editeur
+serverAddress = "localhost" # sinon il demande l'adresse IP publique a un site externe
 
 [client]
 toolbarMode = "viewer"
