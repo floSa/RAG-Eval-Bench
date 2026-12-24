@@ -139,8 +139,7 @@ des résultats.
   lexicale (réglage `chunking.language`, `english` ici) et les seuils de recouvrement sont réglés pour
   ça. Un corpus français ou du code demanderait de revoir la configuration de recherche
   plein-texte.
-  Vrai pour le mode bench ; le mode aperçu devra rendre la configuration plein-texte
-  paramétrable par langue.
+  La langue se règle depuis décembre 2026 (`chunking.language`).
 
 - **La granularité de la vérité terrain est le DOCUMENT, pas le passage.** Les métriques
   de retrieval dédupliquent donc les chunks par document. `native.nuggets` compense
