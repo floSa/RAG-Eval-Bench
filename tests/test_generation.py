@@ -35,3 +35,31 @@ def test_modifier_un_prompt_oblige_a_changer_sa_version():
         json.dumps([TEMPLATES, _ABSTAIN_CLAUSE], sort_keys=True).encode()
     ).hexdigest()[:12]
     assert (PROMPT_VERSION, empreinte) == (1, "30ef890f0478")
+
+
+def generer(texte, **completion):
+    import asyncio
+
+    from ragbench.llm import Completion
+    from ragbench.rag.generate import generate
+
+    class LLM:
+        async def complete(self, *_, **__):
+            return Completion(texte, "faux", 1, **completion)
+
+    cfg = PipelineConfig(name="t", generation={"prompt_template": "decompose"})
+    return asyncio.run(generate(LLM(), cfg, question="?", contexts=[passage("texte")]))
+
+
+def test_decompose_garde_la_reponse_finale():
+    assert generer("Valve did X.\nANSWER: Sony").answer == "Sony"
+
+
+def test_decompose_coupe_avant_la_reponse():
+    """Les faits citent « Valve » : notes tels quels, ils passaient pour une
+    bonne reponse alors que le modele n'a jamais conclu."""
+    from ragbench.evaluators.base import is_outage
+
+    res = generer("- Valve released a console\n- Sony", truncated=True)
+    assert res.answer == ""
+    assert not is_outage({"error": res.error})  # la faute du reglage, pas du service

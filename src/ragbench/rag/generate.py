@@ -183,15 +183,25 @@ async def generate(
         )
 
     answer = comp.text
-    if cfg.generation.prompt_template == "decompose" and "ANSWER:" in answer:
-        answer = answer.split("ANSWER:", 1)[1].strip()
+    cut_short = False
+    if cfg.generation.prompt_template == "decompose":
+        _, marker, final = answer.partition("ANSWER:")
+        if marker:
+            answer = final.strip()
+        elif comp.truncated:
+            # La liste de faits a pris tout le budget : il n'y a pas de reponse
+            # finale. La noter telle quelle compterait juste un nom cite au
+            # passage dans les faits.
+            answer, cut_short = "", True
 
     # Reponse vide alors que l'appel a reussi : le budget de generation a
     # ete consomme par le raisonnement. Trace comme une erreur explicite —
     # laisser passer une chaine vide la ferait compter comme une reponse
     # fausse, et le diagnostic serait perdu.
     error = None
-    if not answer.strip():
+    if cut_short:
+        error = f"reponse coupee avant ANSWER: (max_tokens={cfg.generation.max_tokens})"
+    elif not answer.strip():
         error = (
             f"reponse vide : {comp.completion_tokens} tokens generes pour "
             f"max_tokens={cfg.generation.max_tokens}"

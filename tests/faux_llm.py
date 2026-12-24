@@ -11,7 +11,7 @@ Sert aux tests d'integration et a essayer le banc sans service central :
   question, ou refuse si elle en partage trop peu.
 
 `bruit` rend une reponse sur N differente d'un appel a l'autre, `en_panne`
-renvoie des erreurs 503.
+renvoie des erreurs (503, ou le code donne).
 """
 
 from __future__ import annotations
@@ -61,7 +61,7 @@ class FauxLLM(ThreadingHTTPServer):
 
     def __init__(self, port: int = 0) -> None:
         super().__init__(("127.0.0.1", port), _Handler)
-        self.en_panne = False
+        self.en_panne: bool | int = False
         self.bruit = 0
         self.appels = 0
         self.modele_servi = "faux-1"
@@ -98,7 +98,8 @@ class _Handler(BaseHTTPRequestHandler):
         corps = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.appels += 1
         if self.server.en_panne:
-            return self._rendre({"error": {"message": "service arrete"}}, 503)
+            code = 503 if self.server.en_panne is True else self.server.en_panne
+            return self._rendre({"error": {"message": "service arrete"}}, code)
         if self.path.endswith("/embeddings"):
             textes = corps["input"] if isinstance(corps["input"], list) else [corps["input"]]
             return self._rendre({

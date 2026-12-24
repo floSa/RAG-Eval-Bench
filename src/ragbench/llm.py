@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from openai import AsyncOpenAI
 from tenacity import (
     retry,
-    retry_if_exception_type,
+    retry_if_exception,
     stop_after_attempt,
     wait_exponential,
 )
@@ -45,6 +45,13 @@ def thinking_body(thinking: bool | None) -> dict[str, object]:
     return {"chat_template_kwargs": {"enable_thinking": enable}}
 
 
+def _worth_retrying(exc: BaseException) -> bool:
+    """Cle refusee, modele inconnu, requete invalide : reessayer ne fait que
+    repousser l'erreur de plusieurs secondes par question."""
+    status = getattr(exc, "status_code", None)
+    return status is None or status in (408, 409, 429) or status >= 500
+
+
 @dataclass
 class Completion:
     text: str
@@ -56,16 +63,8 @@ class Completion:
     # completion_tokens : un banc qui ignore ces tokens sous-estime son cout
     # d'un ordre de grandeur sur les modeles a raisonnement.
     thinking: str = ""
-
-    @property
-    def is_empty(self) -> bool:
-        """Reponse vide alors qu'un appel a bien eu lieu.
-
-        Symptome typique d'un budget max_tokens epuise par le raisonnement.
-        A compter separement des erreurs : l'appel a reussi, c'est le
-        resultat qui est inexploitable.
-        """
-        return not self.text.strip()
+    # Le serveur s'est arrete sur max_tokens, pas parce qu'il avait fini.
+    truncated: bool = False
 
 
 @dataclass
@@ -135,7 +134,7 @@ class LLMClient:
         @retry(
             stop=stop_after_attempt(self.cfg.llm_max_retries),
             wait=wait_exponential(multiplier=1, min=2, max=30),
-            retry=retry_if_exception_type(Exception),
+            retry=retry_if_exception(_worth_retrying),
             reraise=True,
         )
         async def _call() -> Completion:
@@ -158,6 +157,7 @@ class LLMClient:
                 latency_ms=elapsed,
                 prompt_tokens=getattr(usage, "prompt_tokens", 0) or 0,
                 completion_tokens=getattr(usage, "completion_tokens", 0) or 0,
+                truncated=resp.choices[0].finish_reason == "length",
                 thinking=(getattr(msg, "reasoning_content", None) or "").strip(),
             )
 
@@ -190,6 +190,7 @@ class LLMClient:
         @retry(
             stop=stop_after_attempt(self.cfg.llm_max_retries),
             wait=wait_exponential(multiplier=1, min=2, max=30),
+            retry=retry_if_exception(_worth_retrying),
             reraise=True,
         )
         async def _call(batch: list[str]) -> list[list[float]]:
