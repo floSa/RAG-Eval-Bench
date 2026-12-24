@@ -92,3 +92,35 @@ class TestNDCG:
         mauvais = _ndcg(["x", "a"], {"a"}, 2)
         assert bon > mauvais
         assert mauvais == pytest.approx(1 / math.log2(3))
+
+
+class TestMotsEntiers:
+    """`contains` comparait des caracteres : la reponse CONTRAIRE a la
+    reference etait comptee juste. MultiHop-RAG attend « consistent » (33 fois),
+    « agree » (9 fois) ou « Meta » (9 fois)."""
+
+    @pytest.mark.parametrize(
+        "reponse,gold",
+        [
+            ("The two reports are inconsistent.", "consistent"),
+            ("They disagree on this point.", "agree"),
+            ("The metaverse is mentioned.", "Meta"),
+            ("Revenue reached 11.5 million.", "1.5 million"),
+        ],
+    )
+    def test_fragment_de_mot_refuse(self, reponse, gold):
+        assert not contains_gold(reponse, gold)
+
+    @pytest.mark.parametrize(
+        "reponse,gold",
+        [
+            ("Valve's Steam Deck", "Valve"),
+            ("Valve\u2019s Steam Deck", "Valve"),
+            ("A Google-owned company", "Google"),
+            ("Sam Bankman-Fried, the founder", "Sam Bankman-Fried"),
+            ("It cost $1,000 that year", "1000"),
+            ("The Verge reported it", "The Verge"),
+        ],
+    )
+    def test_formes_usuelles_acceptees(self, reponse, gold):
+        assert contains_gold(reponse, gold)

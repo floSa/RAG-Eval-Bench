@@ -1,0 +1,82 @@
+"""Les evaluateurs entiers, sur des cas dont le resultat est calcule a la main.
+
+Les fonctions elementaires ont leurs tests ; ici on verifie ce que
+l'evaluateur ECRIT en base, donc ce que les comparaisons liront.
+"""
+
+import asyncio
+
+import pytest
+
+from ragbench.config import PipelineConfig
+from ragbench.evaluators.base import EvalContext
+from ragbench.evaluators.native_answer import NativeAnswer
+from ragbench.evaluators.native_ir import NativeIR
+
+
+def prediction(qid, *, docs=(), gold=(), answer="", gold_answer="", **extra):
+    return {
+        "question_id": qid,
+        "question": f"question {qid}",
+        "contexts": [{"document_external_id": d, "text": f"texte de {d}"} for d in docs],
+        "gold_evidence": [{"document_external_id": d, "fact": ""} for d in gold],
+        "answer": answer,
+        "gold_answer": gold_answer,
+        "question_type": "t",
+        "abstained": False,
+        "error": None,
+        **extra,
+    }
+
+
+def evaluer(evaluator, predictions, *, llm=None, metadata=None, **options):
+    ctx = EvalContext(
+        predictions=predictions,
+        config=PipelineConfig(name="t"),
+        llm=llm,
+        dataset_metadata=metadata or {},
+        options=options,
+    )
+    scores = asyncio.run(evaluator().evaluate(ctx))
+    return (
+        {(s.question_id, s.metric): s.value for s in scores if s.question_id is not None},
+        {s.metric: s.value for s in scores if s.question_id is None},
+    )
+
+
+def test_recherche_calculee_a_la_main():
+    """Remontes : x, A, A (doublon), y, B. Attendus : A, B, C.
+
+    Dedoublonne par document : x, A, y, B. Donc au rang 3 : un seul attendu
+    (A, rang 2) sur trois ; au rang 1 : aucun ; premier bon au rang 2.
+    nDCG@3 = (1/log2(3)) / (1 + 1/log2(3) + 1/2) = 0,6309 / 2,1309 = 0,2961.
+    """
+    par_question, _ = evaluer(
+        NativeIR, [prediction(1, docs=["x", "A", "A", "y", "B"], gold=["A", "B", "C"])]
+    )
+    assert par_question[1, "recall@1"] == 0
+    assert par_question[1, "recall@3"] == pytest.approx(1 / 3)
+    assert par_question[1, "precision@3"] == pytest.approx(1 / 3)
+    assert par_question[1, "hit_rate@3"] == 1
+    assert par_question[1, "mrr"] == pytest.approx(1 / 2)
+    assert par_question[1, "ndcg@3"] == pytest.approx(0.2961, abs=1e-4)
+
+
+def test_justesse_calculee_a_la_main():
+    """Quatre questions avec reponse : juste, fausse, abstention a tort, et
+    une abstention qui commence par « No » alors que « No » est attendu.
+    Une seule est juste : 1/4. Une question sans reponse, bien refusee."""
+    par_question, agregats = evaluer(
+        NativeAnswer,
+        [
+            prediction(1, gold=["A"], gold_answer="Valve", answer="It was Valve."),
+            prediction(2, gold=["A"], gold_answer="Valve", answer="It was Sony."),
+            prediction(3, gold=["A"], gold_answer="Valve", answer="I don't know", abstained=True),
+            prediction(4, gold=["A"], gold_answer="No",
+                       answer="No information is available", abstained=True),
+            prediction(5, answer="INSUFFICIENT_CONTEXT", abstained=True),
+        ],
+    )
+    assert [par_question[q, "contains"] for q in (1, 2, 3, 4)] == [1, 0, 0, 0]
+    assert agregats["accuracy"] == pytest.approx(0.25)
+    assert agregats["negative_rejection_rate"] == 1

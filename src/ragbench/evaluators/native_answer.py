@@ -58,6 +58,18 @@ def token_f1(prediction: str, gold: str) -> float:
     return 2 * precision * recall / (precision + recall)
 
 
+_POSSESSIVE = re.compile(r"['\u2019]s\b")
+_THOUSANDS = re.compile(r"(?<=\d),(?=\d{3})")
+_NOT_WORD = re.compile(r"[^\w\s]|_")
+
+
+def _words(text: str | None) -> list[str]:
+    """Mots entiers, sans articles. Le trait d'union separe : « Google-owned »
+    contient le mot « google »."""
+    text = _THOUSANDS.sub("", _POSSESSIVE.sub("", (text or "").lower()))
+    return _ARTICLES.sub(" ", _NOT_WORD.sub(" ", text)).split()
+
+
 def contains_gold(prediction: str, gold: str) -> bool:
     """Le gold apparait-il dans la reponse produite ?
 
@@ -66,14 +78,17 @@ def contains_gold(prediction: str, gold: str) -> bool:
     match le compte faux alors que la reponse est juste. Sur les gold
     Yes/no on exige en revanche l'egalite stricte du premier token, sinon
     « ... it is not yes ... » passerait pour bon.
+
+    La comparaison se fait MOT A MOT, pas caractere par caractere : sinon
+    « inconsistent » contient « consistent », « disagree » contient « agree »,
+    et la reponse contraire est comptee juste.
     """
-    norm_pred, norm_gold = normalize(prediction), normalize(gold)
-    if not norm_gold:
+    pred_words, gold_words = _words(prediction), _words(gold)
+    if not gold_words:
         return False
-    if norm_gold in _YES_NO:
-        head = norm_pred.split()
-        return bool(head) and head[0] == norm_gold
-    return norm_gold in norm_pred
+    if len(gold_words) == 1 and gold_words[0] in _YES_NO:
+        return bool(pred_words) and pred_words[0] == gold_words[0]
+    return f" {' '.join(gold_words)} " in f" {' '.join(pred_words)} "
 
 
 @register
@@ -97,7 +112,12 @@ class NativeAnswer:
 
             if is_answerable:
                 em = float(normalize(answer) == normalize(gold))
+                abstained = bool(pred.get("abstained", False))
                 hit = float(contains_gold(answer, gold))
+                # « No information is available » commence par « no » sans
+                # repondre non : une abstention n'est jamais un oui/non juste.
+                if abstained and normalize(gold) in _YES_NO:
+                    hit = 0.0
                 f1 = token_f1(answer, gold)
 
                 out.append(Score("em", em, qid))
