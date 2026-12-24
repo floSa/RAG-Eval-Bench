@@ -65,8 +65,10 @@ models:
   generator: chat
   embedder: embed
   # Juge d'une autre famille que le generateur : un modele qui note ses
-  # propres sorties se surnote. A eprouver avant usage :
-  # scripts/epreuve_du_juge.py.
-  judge: gemma-4-e4b
+  # propres sorties se surnote. Le service central ne sert pas llama3.2:3b :
+  # noter avec `ragbench eval run <id> -e native.claims -o judge=gemma-4-e4b`.
+  # Le nom reste ici parce que le changer change l'empreinte de cette config
+  # (tests/test_config.py), donc sa comparabilite avec les runs deja faits.
+  judge: llama3.2:3b
 
 seed: 42
