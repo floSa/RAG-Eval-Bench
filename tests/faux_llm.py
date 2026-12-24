@@ -63,6 +63,7 @@ class FauxLLM(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", port), _Handler)
         self.en_panne: bool | int = False
         self.panne_apres: int | None = None
+        self.muet = False
         self.bruit = 0
         self.appels = 0
         self.modele_servi = "faux-1"
@@ -116,6 +117,8 @@ class _Handler(BaseHTTPRequestHandler):
         texte = repondre(corps["messages"][-1]["content"])
         if self.server.bruit and self.server.appels % self.server.bruit == 0:
             texte = "Something else entirely"
+        if self.server.muet:
+            texte = ""
         return self._rendre({
             "id": "x", "object": "chat.completion", "created": 0, "model": self.server.modele_servi,
             "choices": [{"index": 0, "finish_reason": "stop",

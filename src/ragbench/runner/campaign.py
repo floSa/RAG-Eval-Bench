@@ -30,6 +30,7 @@ import psycopg
 
 from .. import db
 from ..config import PipelineConfig
+from ..evaluators.base import is_outage
 from ..llm import LLMClient
 from ..rag import pipeline
 from ..rag.generate import PROMPT_VERSION
@@ -41,7 +42,8 @@ from .simulated_user import load_document_meta, simulated_user
 
 # Au-dela, les questions restantes ne sont plus un echantillon du jeu : une
 # panne ne tombe pas au hasard (elle coupe la fin de la campagne, ou les
-# questions longues). Le run est « failed » et sort des classements.
+# questions longues). Le run est « failed » et sort des classements. Une reponse
+# vide due aux reglages n'est pas une panne : elle compte contre la config.
 MAX_FAILURE_RATE = 0.05
 
 
@@ -165,11 +167,12 @@ async def run_campaign(
 
         done = 0
         failed = 0
+        outages = 0
         lock = asyncio.Lock()
         n_workers = max(1, min(settings.llm_concurrency, len(questions)))
 
         async def worker() -> None:
-            nonlocal done, failed
+            nonlocal done, failed, outages
             buffer: list[dict[str, Any]] = []
             with db.connect(settings) as wconn:
                 while True:
@@ -209,6 +212,7 @@ async def run_campaign(
                     if row.get("error"):
                         async with lock:
                             failed += 1
+                            outages += is_outage(row)
 
                     if len(buffer) >= 10:
                         db.insert_predictions(wconn, run_id, buffer)
@@ -229,7 +233,7 @@ async def run_campaign(
         with db.connect(settings) as conn:
             db.finish_run(
                 conn, run_id,
-                status="failed" if failed > MAX_FAILURE_RATE * len(questions) else "completed",
+                status="failed" if outages > MAX_FAILURE_RATE * len(questions) else "completed",
                 n_questions=len(questions),
                 n_failed=failed,
                 usage=llm.usage.as_dict(),

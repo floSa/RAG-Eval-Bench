@@ -235,7 +235,20 @@ def test_panne_en_cours_de_route(cli, runs, cfg, llm):
         llm.panne_apres, llm.en_panne = None, False
     assert rapport.n_failed == 8
     sortie = cli("show", rapport.run_id)
-    assert "8/12 questions en panne" in sortie
+    assert "8/12 questions sans reponse" in sortie
+
+
+def test_reponses_vides_ne_sont_pas_une_panne(cli, runs, cfg, llm):
+    """Un reglage qui rend des reponses vides est mauvais, pas en panne : il
+    reste classe, avec zero."""
+    llm.muet = True
+    try:
+        rapport = campagne(cfg, config("muette", mode="lexical"), limit=6)
+    finally:
+        llm.muet = False
+    assert rapport.n_failed == 6
+    resume = runner.summarize(rapport.run_id, settings=cfg)
+    assert resume.status == "completed"
 
 
 def test_ex_aequo_ranges_toujours_dans_le_meme_ordre(runs, cfg):
