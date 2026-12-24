@@ -222,7 +222,9 @@ def get_or_create_index(
     return row["id"], False
 
 
-def insert_chunks(conn: psycopg.Connection, index_id: int, rows: list[dict[str, Any]]) -> None:
+def insert_chunks(
+    conn: psycopg.Connection, index_id: int, rows: list[dict[str, Any]], *, language: str
+) -> None:
     """rows: [{document_id, ordinal, text, embedding}]"""
     if not rows:
         return
@@ -230,14 +232,15 @@ def insert_chunks(conn: psycopg.Connection, index_id: int, rows: list[dict[str, 
         cur.executemany(
             """
             INSERT INTO chunks (index_id, document_id, ordinal, text, embedding, tsv)
-            VALUES (%s, %s, %s, %s, %s, to_tsvector('english', %s))
+            VALUES (%s, %s, %s, %s, %s, to_tsvector(%s::regconfig, %s))
             ON CONFLICT (index_id, document_id, ordinal) DO UPDATE
                 SET text = EXCLUDED.text,
                     embedding = EXCLUDED.embedding,
                     tsv = EXCLUDED.tsv
             """,
             [
-                (index_id, r["document_id"], r["ordinal"], r["text"], r["embedding"], r["text"])
+                (index_id, r["document_id"], r["ordinal"], r["text"], r["embedding"],
+                 language, r["text"])
                 for r in rows
             ],
         )

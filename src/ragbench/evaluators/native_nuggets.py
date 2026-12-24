@@ -30,6 +30,7 @@ l'objet meme de ce banc.
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from .base import EvalContext, Score, register
 
@@ -37,6 +38,16 @@ _STOPWORDS = {
     "the", "a", "an", "and", "or", "but", "of", "to", "in", "on", "at", "for",
     "with", "by", "from", "as", "is", "are", "was", "were", "be", "been", "that",
     "this", "it", "its", "his", "her", "their", "has", "have", "had", "will",
+}
+
+# Sans eux, « les », « dans » et « pour » comptaient comme des mots du fait, et
+# un passage hors sujet le « couvrait ». Appliques aux seuls corpus declares
+# francais : « on » ou « son » sont des mots pleins en anglais.
+_STOPWORDS_FR = {
+    "les", "des", "une", "aux", "dans", "pour", "par", "sur", "sous", "avec", "sans", "chez",
+    "est", "sont", "ont", "ete", "etre", "avoir", "fait", "que", "qui", "quoi", "dont", "mais",
+    "pas", "plus", "son", "ses", "leur", "leurs", "ces", "cet", "cette", "elle", "elles", "ils",
+    "nous", "vous", "tout", "tous", "toute", "toutes", "entre", "vers", "comme", "tres",
 }
 
 _WORD = re.compile(r"[a-z0-9]+")
@@ -55,22 +66,30 @@ Reply with exactly one word: YES or NO.
 Answer:"""
 
 
-def _tokens(text: str) -> set[str]:
-    return {w for w in _WORD.findall(text.lower()) if w not in _STOPWORDS and len(w) > 2}
+def _tokens(text: str, language: str = "english") -> set[str]:
+    text = text.lower()
+    stopwords = _STOPWORDS
+    if language != "english":
+        # « securite » et non « curit » : le motif ne connait que a-z.
+        text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+        stopwords = _STOPWORDS_FR if language == "french" else set()
+    return {w for w in _WORD.findall(text) if w not in stopwords and len(w) > 2}
 
 
-def lexical_support(fact: str, contexts: list[str], threshold: float = 0.6) -> tuple[bool, float]:
+def lexical_support(
+    fact: str, contexts: list[str], threshold: float = 0.6, language: str = "english"
+) -> tuple[bool, float]:
     """Un fait est couvert si un passage contient assez de ses mots pleins.
 
     Le seuil porte sur la part des tokens du FAIT retrouves dans le passage,
     pas l'inverse : un passage long ne doit pas etre avantage simplement
     parce qu'il contient beaucoup de mots.
     """
-    fact_tokens = _tokens(fact)
+    fact_tokens = _tokens(fact, language)
     if not fact_tokens:
         return False, 0.0
     best = max(
-        (len(fact_tokens & _tokens(ctx)) / len(fact_tokens) for ctx in contexts),
+        (len(fact_tokens & _tokens(ctx, language)) / len(fact_tokens) for ctx in contexts),
         default=0.0,
     )
     return best >= threshold, best
@@ -119,7 +138,8 @@ class NativeNuggets:
                     out.append(Score("nugget_recall", None, qid, {"unparsed": True}))
                     continue
             else:
-                supported = [lexical_support(f, passages, threshold)[0] for f in facts]
+                language = ctx.config.chunking.language
+                supported = [lexical_support(f, passages, threshold, language)[0] for f in facts]
 
             recall = sum(supported) / len(facts)
             recalls.append(recall)

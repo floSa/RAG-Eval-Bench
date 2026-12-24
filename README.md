@@ -17,8 +17,10 @@
 | Lire et comprendre mes résultats | [docs/METHODOLOGIE.md](docs/METHODOLOGIE.md) |
 | Comprendre un mot | [docs/GLOSSAIRE.md](docs/GLOSSAIRE.md) |
 
-La branche `outil` porte une version plus ancienne, sans les résultats du corpus public.
-Elle n'a ni le branchement au service central, ni les corrections de décembre 2026.
+**Deux branches, même code.** `main` (celle-ci) explique le banc sur un corpus public, avec
+les mesures faites et leur lecture : c'est là qu'on apprend.
+[`outil`](https://github.com/floSa/RAG-Eval-Bench/tree/outil) est la version à prendre pour
+régler un RAG sur ses propres documents : sans ces résultats, avec le mode d'emploi en premier.
 
 ---
 
@@ -42,7 +44,9 @@ Une campagne ne fait **aucun appel vers Internet** : corpus local, modèles serv
 service LLM central (dépôt `LLM-Service`). Les statistiques d'usage de Ragas, DeepEval et
 Streamlit sont coupées. Seul le téléchargement du corpus public sort de la machine.
 
-Le banc évalue **son propre RAG**, réglé par fichier. Il n'interroge pas un RAG existant.
+Le banc fait tourner **son propre RAG**, réglé par fichier : on change un réglage, on mesure
+l'effet. Pour noter une application RAG **déjà existante** en appelant ses adresses HTTP,
+c'est un autre projet : [RAG-Evaluation](https://github.com/floSa/RAG-Evaluation).
 
 ---
 
@@ -240,10 +244,12 @@ plancher. Ces planchers datent des anciens modèles : à relever après une nouv
 .
 ├── configs/                       # configurations et matrices d'expérience (versionnées)
 │   ├── baseline.yml               #   référence
+│   ├── mes-essais.yml             #   à modifier, pour ses propres données
 │   └── experiments/               #   une matrice par question posée
 ├── docker/Dockerfile              # image unique : ui et runner
 ├── docker-compose.yml             # db + ui + runner (+ llm-net externe)
 ├── docs/                          # documentation détaillée
+├── exemples/mes-donnees/          # 12 documents et 60 questions fictifs, en français
 ├── scripts/                       # épreuve du juge, étalonnage
 ├── src/ragbench/
 │   ├── config.py                  # PipelineConfig : hash, index_hash, avertissements
@@ -258,7 +264,7 @@ plancher. Ces planchers datent des anciens modèles : à relever après une nouv
 │   │   ├── retrieve.py            #   dense / lexical / hybride RRF / rerank
 │   │   ├── generate.py            #   templates versionnés, dont closed_book
 │   │   └── pipeline.py            #   question -> passages -> réponse
-│   ├── datasets/                  # multihop_rag, hotpotqa, échantillonnage stratifié
+│   ├── datasets/                  # mes-donnees (dossier), multihop_rag, hotpotqa
 │   ├── evaluators/                # native.* + adaptateurs ragas / deepeval
 │   ├── runner/                    # campaign, evaluate, compare, calibrate
 │   └── ui/                        # tableau de bord Streamlit

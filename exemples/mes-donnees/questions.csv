@@ -1,0 +1,61 @@
+id;question;reponse;type;document;fait
+Q-01;Qui dirige le site de Carvenne ?;Hélène Marchadier;simple;site-carvenne.md;Le site de Carvenne est dirigé par Hélène Marchadier.
+Q-02;Que fabrique l'usine de Carvenne ?;pompes;simple;site-carvenne.md;L'usine de Carvenne fabrique des pompes.
+Q-03;Qui dirige le site de Brussolles ?;Idris Belcourt;simple;site-brussolles.md;Le site de Brussolles est dirigé par Idris Belcourt.
+Q-04;À quelle fréquence les serveurs de Brussolles sont-ils sauvegardés ?;3 heures;simple;site-brussolles.md;Les serveurs de Brussolles sont sauvegardés toutes les 3 heures.
+Q-05;Qui dirige le site de Morvalain ?;Solène Vautrin;simple;site-morvalain.md;Le site de Morvalain est dirigé par Solène Vautrin.
+Q-06;Que fabrique l'usine de Morvalain ?;capteurs;simple;site-morvalain.md;L'usine de Morvalain fabrique des capteurs.
+Q-07;Qui dirige le site de Tarsanne ?;Marc Ostrevent;simple;site-tarsanne.md;Le site de Tarsanne est dirigé par Marc Ostrevent.
+Q-08;À quelle fréquence les serveurs de Tarsanne sont-ils sauvegardés ?;6 heures;simple;site-tarsanne.md;Les serveurs de Tarsanne sont sauvegardés toutes les 6 heures.
+Q-09;Qui dirige le site de Lombrey ?;Naïma Kerdal;simple;site-lombrey.md;Le site de Lombrey est dirigé par Naïma Kerdal.
+Q-10;Que fabrique l'usine de Lombrey ?;batteries;simple;site-lombrey.md;L'usine de Lombrey fabrique des batteries.
+Q-11;Qui dirige le site de Vaudrec ?;Joël Tassigny;simple;site-vaudrec.md;Le site de Vaudrec est dirigé par Joël Tassigny.
+Q-12;À quelle fréquence les serveurs de Vaudrec sont-ils sauvegardés ?;12 heures;simple;site-vaudrec.md;Les serveurs de Vaudrec sont sauvegardés toutes les 12 heures.
+Q-13;Qui dirige le site de Pélissane-le-Haut ?;Clara Rembault;simple;site-pelissane-le-haut.md;Le site de Pélissane-le-Haut est dirigé par Clara Rembault.
+Q-14;Que fabrique l'usine de Pélissane-le-Haut ?;moteurs;simple;site-pelissane-le-haut.md;L'usine de Pélissane-le-Haut fabrique des moteurs.
+Q-15;Qui dirige le site de Orgeville ?;Yann Delcroze;simple;site-orgeville.md;Le site de Orgeville est dirigé par Yann Delcroze.
+Q-16;À quelle fréquence les serveurs de Orgeville sont-ils sauvegardés ?;30 minutes;simple;site-orgeville.md;Les serveurs de Orgeville sont sauvegardés toutes les 30 minutes.
+Q-17;Qui dirige le site de Quintrac ?;Aïcha Montférand;simple;site-quintrac.md;Le site de Quintrac est dirigé par Aïcha Montférand.
+Q-18;Que fabrique l'usine de Quintrac ?;cartes électroniques;simple;site-quintrac.md;L'usine de Quintrac fabrique des cartes électroniques.
+Q-19;Qui dirige le site de Sermoise ?;Rémi Sauvagnac;simple;site-sermoise.md;Le site de Sermoise est dirigé par Rémi Sauvagnac.
+Q-20;À quelle fréquence les serveurs de Sermoise sont-ils sauvegardés ?;90 minutes;simple;site-sermoise.md;Les serveurs de Sermoise sont sauvegardés toutes les 90 minutes.
+Q-21;Qui dirige le site de Aubrelle ?;Louise Hautbois;simple;site-aubrelle.md;Le site de Aubrelle est dirigé par Louise Hautbois.
+Q-22;Que fabrique l'usine de Aubrelle ?;compteurs;simple;site-aubrelle.md;L'usine de Aubrelle fabrique des compteurs.
+Q-23;Qui dirige le site de Dornecy ?;Karim Valdeyron;simple;site-dornecy.md;Le site de Dornecy est dirigé par Karim Valdeyron.
+Q-24;À quelle fréquence les serveurs de Dornecy sont-ils sauvegardés ?;48 heures;simple;site-dornecy.md;Les serveurs de Dornecy sont sauvegardés toutes les 48 heures.
+Q-25;Lequel des deux sites a ouvert en premier, Carvenne ou Vaudrec ?;Carvenne;comparaison;site-carvenne.md | site-vaudrec.md;Le site de Carvenne a ouvert en 1961. | Le site de Vaudrec a ouvert en 1986.
+Q-26;Les sites de Carvenne et de Lombrey ont-ils tous les deux une équipe de nuit ?;Oui;comparaison;site-carvenne.md | site-lombrey.md;Une équipe de nuit est présente à Carvenne. | Une équipe de nuit est présente à Lombrey.
+Q-27;Lequel des deux sites a ouvert en premier, Brussolles ou Pélissane-le-Haut ?;Brussolles;comparaison;site-brussolles.md | site-pelissane-le-haut.md;Le site de Brussolles a ouvert en 1966. | Le site de Pélissane-le-Haut a ouvert en 1991.
+Q-28;Les sites de Brussolles et de Vaudrec ont-ils tous les deux une équipe de nuit ?;Non;comparaison;site-brussolles.md | site-vaudrec.md;Il n'y a pas d'équipe de nuit à Brussolles. | Il n'y a pas d'équipe de nuit à Vaudrec.
+Q-29;Lequel des deux sites a ouvert en premier, Morvalain ou Orgeville ?;Morvalain;comparaison;site-morvalain.md | site-orgeville.md;Le site de Morvalain a ouvert en 1971. | Le site de Orgeville a ouvert en 1996.
+Q-30;Les sites de Morvalain et de Pélissane-le-Haut ont-ils tous les deux une équipe de nuit ?;Oui;comparaison;site-morvalain.md | site-pelissane-le-haut.md;Une équipe de nuit est présente à Morvalain. | Une équipe de nuit est présente à Pélissane-le-Haut.
+Q-31;Lequel des deux sites a ouvert en premier, Tarsanne ou Quintrac ?;Tarsanne;comparaison;site-tarsanne.md | site-quintrac.md;Le site de Tarsanne a ouvert en 1976. | Le site de Quintrac a ouvert en 2001.
+Q-32;Les sites de Tarsanne et de Orgeville ont-ils tous les deux une équipe de nuit ?;Non;comparaison;site-tarsanne.md | site-orgeville.md;Il n'y a pas d'équipe de nuit à Tarsanne. | Il n'y a pas d'équipe de nuit à Orgeville.
+Q-33;Lequel des deux sites a ouvert en premier, Lombrey ou Sermoise ?;Lombrey;comparaison;site-lombrey.md | site-sermoise.md;Le site de Lombrey a ouvert en 1981. | Le site de Sermoise a ouvert en 2006.
+Q-34;Les sites de Lombrey et de Quintrac ont-ils tous les deux une équipe de nuit ?;Oui;comparaison;site-lombrey.md | site-quintrac.md;Une équipe de nuit est présente à Lombrey. | Une équipe de nuit est présente à Quintrac.
+Q-35;Lequel des deux sites a ouvert en premier, Vaudrec ou Aubrelle ?;Vaudrec;comparaison;site-vaudrec.md | site-aubrelle.md;Le site de Vaudrec a ouvert en 1986. | Le site de Aubrelle a ouvert en 2011.
+Q-36;Les sites de Vaudrec et de Sermoise ont-ils tous les deux une équipe de nuit ?;Non;comparaison;site-vaudrec.md | site-sermoise.md;Il n'y a pas d'équipe de nuit à Vaudrec. | Il n'y a pas d'équipe de nuit à Sermoise.
+Q-37;Lequel des deux sites a ouvert en premier, Pélissane-le-Haut ou Dornecy ?;Pélissane-le-Haut;comparaison;site-pelissane-le-haut.md | site-dornecy.md;Le site de Pélissane-le-Haut a ouvert en 1991. | Le site de Dornecy a ouvert en 2016.
+Q-38;Les sites de Pélissane-le-Haut et de Aubrelle ont-ils tous les deux une équipe de nuit ?;Oui;comparaison;site-pelissane-le-haut.md | site-aubrelle.md;Une équipe de nuit est présente à Pélissane-le-Haut. | Une équipe de nuit est présente à Aubrelle.
+Q-39;Lequel des deux sites a ouvert en premier, Orgeville ou Carvenne ?;Carvenne;comparaison;site-orgeville.md | site-carvenne.md;Le site de Orgeville a ouvert en 1996. | Le site de Carvenne a ouvert en 1961.
+Q-40;Les sites de Orgeville et de Dornecy ont-ils tous les deux une équipe de nuit ?;Non;comparaison;site-orgeville.md | site-dornecy.md;Il n'y a pas d'équipe de nuit à Orgeville. | Il n'y a pas d'équipe de nuit à Dornecy.
+Q-41;Lequel des deux sites a ouvert en premier, Quintrac ou Brussolles ?;Brussolles;comparaison;site-quintrac.md | site-brussolles.md;Le site de Quintrac a ouvert en 2001. | Le site de Brussolles a ouvert en 1966.
+Q-42;Les sites de Quintrac et de Dornecy ont-ils tous les deux une équipe de nuit ?;Non;comparaison;site-quintrac.md | site-dornecy.md;Une équipe de nuit est présente à Quintrac. | Il n'y a pas d'équipe de nuit à Dornecy.
+Q-43;Lequel des deux sites a ouvert en premier, Sermoise ou Morvalain ?;Morvalain;comparaison;site-sermoise.md | site-morvalain.md;Le site de Sermoise a ouvert en 2006. | Le site de Morvalain a ouvert en 1971.
+Q-44;Les sites de Sermoise et de Carvenne ont-ils tous les deux une équipe de nuit ?;Non;comparaison;site-sermoise.md | site-carvenne.md;Il n'y a pas d'équipe de nuit à Sermoise. | Une équipe de nuit est présente à Carvenne.
+Q-45;Lequel des deux sites a ouvert en premier, Aubrelle ou Tarsanne ?;Tarsanne;comparaison;site-aubrelle.md | site-tarsanne.md;Le site de Aubrelle a ouvert en 2011. | Le site de Tarsanne a ouvert en 1976.
+Q-46;Les sites de Aubrelle et de Brussolles ont-ils tous les deux une équipe de nuit ?;Non;comparaison;site-aubrelle.md | site-brussolles.md;Une équipe de nuit est présente à Aubrelle. | Il n'y a pas d'équipe de nuit à Brussolles.
+Q-47;Lequel des deux sites a ouvert en premier, Dornecy ou Lombrey ?;Lombrey;comparaison;site-dornecy.md | site-lombrey.md;Le site de Dornecy a ouvert en 2016. | Le site de Lombrey a ouvert en 1981.
+Q-48;Les sites de Dornecy et de Morvalain ont-ils tous les deux une équipe de nuit ?;Non;comparaison;site-dornecy.md | site-morvalain.md;Il n'y a pas d'équipe de nuit à Dornecy. | Une équipe de nuit est présente à Morvalain.
+Q-49;Quel est le budget annuel du site de Carvenne ?;;sans réponse;;
+Q-50;Quelle est la surface de l'usine de Brussolles ?;;sans réponse;;
+Q-51;Qui a dessiné les bâtiments de Morvalain ?;;sans réponse;;
+Q-52;Quel est le budget annuel du site de Tarsanne ?;;sans réponse;;
+Q-53;Quelle est la surface de l'usine de Lombrey ?;;sans réponse;;
+Q-54;Qui a dessiné les bâtiments de Vaudrec ?;;sans réponse;;
+Q-55;Quel est le budget annuel du site de Pélissane-le-Haut ?;;sans réponse;;
+Q-56;Quelle est la surface de l'usine de Orgeville ?;;sans réponse;;
+Q-57;Qui a dessiné les bâtiments de Quintrac ?;;sans réponse;;
+Q-58;Quel est le budget annuel du site de Sermoise ?;;sans réponse;;
+Q-59;Quelle est la surface de l'usine de Aubrelle ?;;sans réponse;;
+Q-60;Qui a dessiné les bâtiments de Dornecy ?;;sans réponse;;

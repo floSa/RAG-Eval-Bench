@@ -166,7 +166,11 @@ def split_questions(
     kept = {q["external_id"] for q in stratified_sample(questions, sample, seed=seed)}
     rest = [q for q in questions if q["external_id"] not in kept]
     if test > len(rest):
-        raise ValueError(f"{test} questions de test demandees, {len(rest)} restantes")
+        raise ValueError(
+            f"--sample {sample} et --test {test} demandent {sample + test} questions, le jeu en a "
+            f"{len(questions)}. Reduire les deux, par exemple --sample {len(questions) // 2} "
+            f"--test {len(questions) - len(questions) // 2}"
+        )
     held_out = (
         {q["external_id"] for q in stratified_sample(rest, test, seed=seed)} if test else set()
     )

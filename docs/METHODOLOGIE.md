@@ -179,4 +179,4 @@ Sections d'honnêteté, à lire avant d'extrapoler.
   lequel elle a été mesurée. Un résultat obtenu sur un corpus ne se transpose pas : il se
   refait sur le sien.
 - **Le multilingue.** La recherche plein-texte est configurée en anglais
-  (`to_tsvector('english', …)`).
+  (réglage `chunking.language`, `english` ici).

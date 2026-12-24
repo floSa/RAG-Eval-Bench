@@ -8,6 +8,8 @@ __pycache__/
 # Corpus telecharges et artefacts de campagne : reproductibles depuis le
 # code, et trop lourds pour un depot.
 data/raw/
+# Documents et questions de l utilisateur : jamais dans le depot.
+data/mes-donnees/
 data/cache/
 .env.bak
 

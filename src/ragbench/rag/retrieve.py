@@ -95,7 +95,9 @@ def _dense(
     ]
 
 
-def _lexical(conn: psycopg.Connection, index_id: int, query: str, k: int) -> list[Context]:
+def _lexical(
+    conn: psycopg.Connection, index_id: int, query: str, k: int, language: str = "english"
+) -> list[Context]:
     # La requete est convertie en OU de ses lexemes, pas en ET.
     #
     # plainto_tsquery() assemble les termes avec AND : sur les questions de
@@ -111,14 +113,14 @@ def _lexical(conn: psycopg.Connection, index_id: int, query: str, k: int) -> lis
     rows = conn.execute(
         """
         WITH lexemes AS (
-            SELECT unnest(tsvector_to_array(to_tsvector('english', %s))) AS lexeme
+            SELECT unnest(tsvector_to_array(to_tsvector(%s::regconfig, %s))) AS lexeme
         ), q AS (
             -- quote_literal sur chaque lexeme : certains contiennent une
             -- apostrophe ou un tiret et feraient echouer to_tsquery bruts.
             -- NULLIF renvoie une tsquery vide plutot qu'une erreur quand la
             -- question ne contient que des mots-outils.
             SELECT to_tsquery(
-                'english',
+                %s::regconfig,
                 NULLIF(string_agg(quote_literal(lexeme), ' | '), '')
             ) AS tsq
             FROM lexemes
@@ -132,7 +134,7 @@ def _lexical(conn: psycopg.Connection, index_id: int, query: str, k: int) -> lis
         ORDER BY score DESC, c.id
         LIMIT %s
         """,
-        (query, index_id, k),
+        (language, query, language, index_id, k),
     ).fetchall()
     return [
         Context(r["id"], r["document_id"], r["external_id"], r["text"], float(r["score"]), i + 1, "lexical")
@@ -636,10 +638,10 @@ async def _search(
         case "dense":
             return _dense(conn, index_id, embedding, k)  # type: ignore[arg-type]
         case "lexical":
-            return _lexical(conn, index_id, text, k)
+            return _lexical(conn, index_id, text, k, cfg.chunking.language)
         case "hybrid":
             dense_hits = _dense(conn, index_id, embedding, k)  # type: ignore[arg-type]
-            lexical_hits = _lexical(conn, index_id, text, k)
+            lexical_hits = _lexical(conn, index_id, text, k, cfg.chunking.language)
             if debug is not None:
                 debug["n_dense"] = debug.get("n_dense", 0) + len(dense_hits)
                 debug["n_lexical"] = debug.get("n_lexical", 0) + len(lexical_hits)

@@ -1,0 +1,30 @@
+# Comparer des reglages sur ses propres donnees. A copier et a modifier.
+#
+# `base` est le reglage de depart. Chaque ligne de `variants` part de `base` et
+# ne change QU'UNE chose : sinon on ne sait pas a quoi attribuer l'ecart.
+#
+#   uv run ragbench run configs/mes-essais.yml --matrix --dataset mes-donnees
+
+base:
+  name: mes-essais
+  chunking:
+    language: french          # langue des documents (recherche par mots)
+    chunk_size: 1000          # en caracteres
+    chunk_overlap: 150
+    header_fields: [title]    # rappele en tete de chaque passage
+  retrieval:
+    mode: hybrid              # dense (par le sens), lexical (par les mots), hybrid
+    top_k: 5                  # passages donnes au modele
+  generation:
+    prompt_template: default
+    max_tokens: 512
+  models:
+    generator: chat
+    embedder: embed
+    judge: gemma-4-e4b        # une autre famille que le generateur
+
+variants:
+  - name: depart
+  - name: un-seul-passage     # doit perdre : verifie que le banc voit une vraie difference
+    retrieval: {top_k: 1}
+  - name: depart-bis          # copie de `depart` : le banc ne doit annoncer aucun gagnant

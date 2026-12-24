@@ -4,89 +4,54 @@ Ce document explique comment faire tourner le banc sur **vos** documents et **vo
 
 Il y a deux marches, et la seconde est celle qu'on sous-estime :
 
-1. **Charger vos documents** — une fonction Python d'une vingtaine de lignes.
-2. **Construire une vérité terrain** — sans elle, les chiffres produits ne sont pas
+1. **Ranger vos documents et vos questions** dans un dossier. Aucun code à écrire.
+2. **Construire une vérité terrain** : sans elle, les chiffres produits ne sont pas
    vérifiables. C'est le vrai travail, et il ne peut pas être automatisé entièrement.
+
+Pour voir le parcours avant de préparer vos fichiers, suivez la
+[section 4](#4-la-marche-à-suivre-de-bout-en-bout) avec l'exemple livré :
+12 fiches et 60 questions fictives, en français.
 
 ---
 
 ## 1. Charger vos documents et vos questions
 
-Tout le banc travaille sur une structure unique, `LoadedDataset`. Brancher un corpus
-revient à écrire une fonction qui la renvoie — voir
-[src/ragbench/datasets/base.py](../src/ragbench/datasets/base.py).
-
-Créez `src/ragbench/datasets/mon_corpus.py` :
-
-```python
-from pathlib import Path
-from typing import Any
-
-from .base import LoadedDataset, register
-
-
-@register("mon-corpus")
-def load(raw_dir: Path, **_: Any) -> LoadedDataset:
-    documents = [
-        {
-            "external_id": "DOC-001",       # identifiant stable, il sert de clé
-            "title": "Procédure de sauvegarde",
-            "body": "Le texte intégral du document…",
-            "metadata": {"service": "infra", "version": "3.2"},
-        },
-        # …
-    ]
-
-    questions = [
-        {
-            "external_id": "Q-001",
-            "question": "Quelle est la fréquence des sauvegardes incrémentales ?",
-            "answer": "toutes les 4 heures",   # la réponse de référence — voir §2
-            "question_type": "factuelle",      # sert à stratifier l'échantillon
-            "gold_evidence": [
-                {"document_external_id": "DOC-001", "fact": "sauvegarde incrémentale toutes les 4 h"},
-            ],
-        },
-        # …
-    ]
-
-    return LoadedDataset(
-        name="mon-corpus",
-        source="interne",
-        description="Documentation technique interne",
-        documents=documents,
-        questions=questions,
-        metadata={"has_gold_evidence": True},
-    )
+```text
+data/mes-donnees/
+├── documents/        fichiers .md ou .txt, sous-dossiers acceptés
+└── questions.csv     une ligne par question
 ```
 
-Puis déclarez-le dans [src/ragbench/datasets/\_\_init\_\_.py](../src/ragbench/datasets/__init__.py) :
+Les PDF et les fichiers Word sont à convertir en texte avant. `questions.csv` s'écrit dans un
+tableur ; le séparateur `;` ou `,` est reconnu, comme l'encodage d'Excel. Exemple :
+[exemples/mes-donnees/questions.csv](../exemples/mes-donnees/questions.csv).
 
-```python
-from . import hotpotqa, mon_corpus, multihop_rag  # noqa: F401
-```
+| Colonne | Contenu | Si vous l'omettez |
+|---|---|---|
+| `question` | Obligatoire | |
+| `reponse` | La bonne réponse, **courte** | Il ne reste que des juges LLM, non calibrables |
+| `document` | Le fichier qui contient la réponse. Plusieurs : `a.md \| b.md` | On ne sait pas si l'échec vient de la recherche ou de la rédaction |
+| `fait` | La phrase du document qui donne la réponse. Plusieurs : même ordre que `document` | Pas de mesure « la bonne phrase a-t-elle été retrouvée ? » |
+| `type` | Une famille de questions | Tout est mis dans un même sac |
+| `id` | Un identifiant stable | Le numéro de ligne sert d'identifiant |
 
-C'est tout. Rien d'autre dans le projet ne change — `hotpotqa` existe précisément pour
-prouver que cette abstraction tient sur un format très différent.
+**Une case `document` vide a un sens fort** : le corpus ne contient pas la réponse. Ces
+questions mesurent la capacité à dire « je ne sais pas ». Une ligne avec une réponse mais
+sans document est donc refusée, sauf si aucune ligne n'a de document.
 
 ```bash
-uv run ragbench dataset load mon-corpus --sample 200 --test 200
-uv run ragbench run configs/recommended.yml --dataset mon-corpus
+uv run ragbench dataset load mes-donnees --raw-dir data/mes-donnees
 ```
 
-### Les trois champs qui décident de ce que vous pourrez mesurer
+Le chargement s'arrête en disant quoi corriger : colonne inconnue, document mal orthographié,
+question en double.
 
-| Champ | Si vous le renseignez | Si vous l'omettez |
-|---|---|---|
-| `answer` | `contains`, `em`, `token_f1` et la **calibration des juges** deviennent possibles | Il ne reste que des juges LLM, non calibrables |
-| `gold_evidence` | `recall@k`, `nDCG@k`, `mrr` — vous saurez si l'échec vient du retrieval | Impossible de distinguer un échec de recherche d'un échec de génération |
-| `question_type` | Échantillon stratifié, analyse par type | Tout est mis dans un même sac |
+### Et si mes données sont ailleurs, dans une base ou un wiki ?
 
-**`gold_evidence` vide a un sens fort** : la question est réputée **sans réponse** dans
-le corpus. Ces questions mesurent la capacité à dire « je ne sais pas » (*negative
-rejection*). Si votre dataset n'a pas de vérité terrain de retrieval du tout, déclarez-le
-explicitement — `metadata["has_gold_evidence"] = False` — plutôt que de laisser des
-listes vides qui seraient interprétées comme « sans réponse ».
+Écrire un chargeur : une fonction Python qui renvoie un `LoadedDataset`
+([base.py](../src/ragbench/datasets/base.py)). Partir de
+[dossier.py](../src/ragbench/datasets/dossier.py), changer le nom dans `@register(…)`, puis
+importer le fichier dans [\_\_init\_\_.py](../src/ragbench/datasets/__init__.py).
 
 ---
 
@@ -144,16 +109,16 @@ Les deux scripts de [scripts/](../scripts/) donnent le patron exact :
 
 ---
 
-## 3. Les réglages à revoir pour un corpus non anglophone
+## 3. Les réglages à revoir
 
-La configuration livrée est réglée pour de l'actualité en **anglais**. Trois points à
-reprendre :
+Tout est dans [configs/mes-essais.yml](../configs/mes-essais.yml), prévu pour être modifié.
 
-| Réglage | Où | Pourquoi |
+| Réglage | Valeur livrée | Quand la changer |
 |---|---|---|
-| `'english'` (3 endroits) | [rag/retrieve.py](../src/ragbench/rag/retrieve.py) et [db.py](../src/ragbench/db.py) | La recherche lexicale ne lemmatise pas le français avec le dictionnaire anglais. Remplacer par `'french'` **aux deux endroits**, puis reconstruire l'index (`ragbench index … --force`). |
-| `chunk_size: 1000` | [configs/recommended.yml](../configs/recommended.yml) | Réglé pour des articles de presse. Une documentation technique très structurée demande souvent des chunks plus petits. |
-| `header_fields` | idem | `[title, source, published_at]` correspond à de la presse. Mettez vos propres champs : version, service, référence. Ce réglage pèse sur la justesse : ne le négligez pas. |
+| `language` | `french` | Documents dans une autre langue. Sert à la recherche par mots : « sauvegarde » retrouve « sauvegardés ». Les autres configurations du dépôt sont en `english` |
+| `chunk_size` | `1000` caractères | À essayer plus petit pour des fiches courtes et structurées |
+| `header_fields` | `[title]` | Ajouter `source` si le nom du fichier est parlant. Ce rappel en tête de passage pèse sur la justesse |
+| `judge` | `gemma-4-e4b` | Choisir un modèle affiché par `ragbench doctor`, différent du générateur |
 
 Le modèle d'embedding `embed` (bge-m3) est multilingue : rien à changer pour du français.
 
@@ -161,31 +126,51 @@ Le modèle d'embedding `embed` (bge-m3) est multilingue : rien à changer pour d
 
 ## 4. La marche à suivre, de bout en bout
 
+Les commandes utilisent l'exemple livré. Pour vos données, remplacer
+`exemples/mes-donnees` par votre dossier.
+
 ```bash
 # 1. Le service LLM et la base répondent
 uv run ragbench doctor
 
-# 2. Charger votre corpus : 200 questions pour régler, 200 pour conclure
-uv run ragbench dataset load mon-corpus --sample 200 --test 200
+# 2. Charger les documents et les questions
+uv run ragbench dataset load mes-donnees --raw-dir exemples/mes-donnees
 
-# 3. Une première campagne avec la configuration recommandée
-uv run ragbench run configs/recommended.yml --dataset mon-corpus
+# 3. Lancer les trois réglages de mes-essais.yml, puis lire leurs numéros
+uv run ragbench run configs/mes-essais.yml --matrix --dataset mes-donnees
+uv run ragbench runs
 
-# 4. Les métriques déterministes — gratuites, reproductibles
-uv run ragbench eval run <run_id>
+# 4. Noter chaque run (ici 1, 2 et 3)
+uv run ragbench eval run 1
+uv run ragbench eval run 2
+uv run ragbench eval run 3
 
-# 5. Vérifier que les juges disent la même chose que la vérité terrain
-uv run ragbench calibrate <run_id>
+# 5. Comparer : le réglage de départ contre un seul passage, puis contre sa copie
+uv run ragbench compare 1 2
+uv run ragbench compare 1 3
 
-# 6. Comparer deux configurations, avec test statistique
-uv run ragbench compare <run_A> <run_B> --metric native.answer/contains
-
-# 7. Le tableau de bord
+# 6. Le tableau de bord : lire les réponses, question par question
 uv run streamlit run src/ragbench/ui/app.py
 ```
 
-L'étape 5 dit si un juge est utilisable sur *votre* domaine. Les pièges de lecture sont dans
-[EVALUER-SANS-SE-TROMPER.md](EVALUER-SANS-SE-TROMPER.md).
+**Ce qu'on doit lire à l'étape 5.** Un seul passage ne suffit pas aux questions qui portent sur
+deux sites : `native.nuggets/nugget_recall` baisse, conclusion attendue « B moins bon ». La
+copie ne doit avoir aucun gagnant : « indecis » est normal, 60 questions ne suffisent pas à
+prouver une égalité. Chaque conclusion et la décision à prendre :
+[EVALUER-SANS-SE-TROMPER.md](EVALUER-SANS-SE-TROMPER.md#7-lire-la-conclusion).
+
+**Ensuite, sur vos données :**
+
+1. Remplacer les variantes de `mes-essais.yml` par votre question, un seul changement par
+   variante.
+2. Garder des questions pour conclure : `--sample 200 --test 200` au chargement. Régler sur les
+   premières, puis relancer les deux finalistes avec `--split test`.
+3. Un juge n'est utile que pour ce que `contains` ne voit pas. Le vérifier d'abord :
+
+```bash
+uv run ragbench eval run 1 -e native.claims -o judge=gemma-4-e4b -o max_samples=100
+uv run ragbench calibrate 1
+```
 
 ---
 

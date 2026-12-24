@@ -136,7 +136,7 @@ des résultats.
   le split `pool` exactement pour ça.
 
 - **Le corpus est du texte anglais journalistique.** Le découpage, la recherche
-  lexicale (`to_tsvector('english', …)`) et les seuils de recouvrement sont réglés pour
+  lexicale (réglage `chunking.language`, `english` ici) et les seuils de recouvrement sont réglés pour
   ça. Un corpus français ou du code demanderait de revoir la configuration de recherche
   plein-texte.
   Vrai pour le mode bench ; le mode aperçu devra rendre la configuration plein-texte
