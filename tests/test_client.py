@@ -55,3 +55,16 @@ def test_doctor_sans_cle_ni_services_explique_au_lieu_de_planter(monkeypatch):
     resultat = CliRunner().invoke(app, ["doctor"])
     assert resultat.exit_code == 1
     assert "postgres" in resultat.output and "inference" in resultat.output
+
+
+def test_erreur_prevue_en_une_ligne(monkeypatch, capsys):
+    from ragbench import cli
+
+    def introuvable():
+        raise ValueError("run 99 introuvable")
+
+    monkeypatch.setattr(cli, "app", introuvable)
+    with pytest.raises(SystemExit) as arret:
+        cli.main()
+    assert arret.value.code == 1
+    assert capsys.readouterr().out.strip() == "Erreur : run 99 introuvable"

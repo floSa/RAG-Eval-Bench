@@ -24,7 +24,10 @@ from .config import PipelineConfig
 from .llm import LLMClient, probe
 from .settings import settings
 
-app = typer.Typer(help="Banc d'evaluation RAG on-premise", no_args_is_help=True)
+app = typer.Typer(
+    help="Banc d'evaluation RAG on-premise", no_args_is_help=True,
+    pretty_exceptions_enable=False,  # voir main()
+)
 db_app = typer.Typer(help="Base de donnees", no_args_is_help=True)
 config_app = typer.Typer(help="Configurations de pipeline", no_args_is_help=True)
 dataset_app = typer.Typer(help="Corpus et jeux de questions", no_args_is_help=True)
@@ -893,5 +896,15 @@ def embed(text: str, model: str = "embed") -> None:
     asyncio.run(_run())
 
 
+def main() -> None:
+    """Point d'entree. Les ValueError du banc s'adressent a l'utilisateur
+    (modele absent, run introuvable, index perime) : une ligne, pas une trace."""
+    try:
+        app()
+    except ValueError as exc:
+        console.print(f"[red]Erreur :[/] {escape(str(exc))}")
+        raise SystemExit(1) from exc
+
+
 if __name__ == "__main__":
-    app()
+    main()
