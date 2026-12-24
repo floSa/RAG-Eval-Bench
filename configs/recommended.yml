@@ -1,9 +1,9 @@
 # Configuration RECOMMANDEE : les meilleurs reglages mesures par le banc.
 #
-# C'est celle a utiliser pour repondre a une question. `baseline.yml` reste
-# volontairement banale et INCHANGEE : elle est le point de comparaison des
-# 23 runs deja en base, et la modifier casserait la comparabilite de tout
-# l'historique.
+# A remesurer (note du 24/12/2026) : les gains ci-dessous ont ete obtenus avec
+# nomic-embed-text et gemma4:e4b, et sur les questions qui ont servi a choisir
+# les reglages. Rien ne dit encore qu'ils tiennent avec les modeles actuels ni
+# sur des questions neuves (`dataset load --test`, puis `run --split test`).
 #
 # Trois ecarts par rapport a la baseline, chacun mesure sur 200 questions :
 #
@@ -65,8 +65,8 @@ models:
   generator: chat
   embedder: embed
   # Juge d'une autre famille que le generateur : un modele qui note ses
-  # propres sorties se surnote. llama3.2:3b est un choix par DEFAUT, pas un
-  # choix optimal — il echoue sur les metriques a schema JSON profond.
-  judge: llama3.2:3b
+  # propres sorties se surnote. A eprouver avant usage :
+  # scripts/epreuve_du_juge.py.
+  judge: gemma-4-e4b
 
 seed: 42

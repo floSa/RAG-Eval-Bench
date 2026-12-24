@@ -1,3 +1,7 @@
+# Le modele granite4.2:8b n'est pas servi par le
+# service central : pointer LLM_BASE_URL vers un serveur qui l'a, ou le
+# remplacer. `ragbench run` refuse de demarrer si un modele manque.
+#
 # Ablations sur les hyperparametres de retrieval :
 # - max_per_document : 2 contre 4
 # - fetch_k (taille du vivier) : 20 contre 50
