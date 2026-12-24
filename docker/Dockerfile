@@ -19,6 +19,7 @@ RUN uv sync --frozen --no-install-project --extra ui
 
 COPY src/ ./src/
 COPY configs/ ./configs/
+COPY .streamlit/ ./.streamlit/
 RUN uv sync --frozen --extra ui
 
 ENV PATH="/app/.venv/bin:${PATH}"

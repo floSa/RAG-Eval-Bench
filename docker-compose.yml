@@ -3,21 +3,15 @@ name: ragbench
 # =============================================================================
 # Banc d'evaluation RAG — stack on-premise.
 #
-# Inversion par rapport a la version precedente du projet : le service LLM
-# CENTRAL (repo llm-service) est desormais le mode par defaut, plus une
-# option. Un banc d'evaluation consomme des milliers d'appels par campagne ;
-# faire tourner un second Ollama a cote du central saturerait les 16 Go de
-# VRAM et fausserait toute mesure de latence.
-#
-# Prerequis :  make up  dans ~/mes_projets/llm-service  (cree le reseau llm-net)
+# Les modeles viennent du service central (depot LLM-Service), qui cree aussi
+# le reseau llm-net. `db` seule demarre sans lui.
 #
 # Lancement :
 #   docker compose up -d db                 # base seule (dev local via uv)
 #   docker compose up -d                    # base + tableau de bord
 #   docker compose run --rm runner ...      # campagne d'evaluation
 #
-# Ports hote (cf. ~/mes_projets/PORTS.md) : 5432 pgvector, 8502 Streamlit.
-# Le port 11435 (ancien Ollama local du projet) est libere.
+# Ports hote : 5432 PostgreSQL, 8502 tableau de bord, sur 127.0.0.1 seulement.
 # =============================================================================
 
 services:
@@ -32,7 +26,9 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     ports:
-      - "${DB_PORT:-5432}:5432"
+      # 127.0.0.1 : sans cette adresse, Docker ouvre le port a tout le reseau
+      # local, avec le mot de passe par defaut.
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
     networks:
       - app-network
     healthcheck:
@@ -59,10 +55,11 @@ services:
     env_file: [.env]
     environment:
       DB_HOST: db
+      DB_PORT: 5432
       LLM_BASE_URL: http://llm-central:8080/v1
-    command: streamlit run src/ragbench/ui/app.py --server.port 8501 --server.address 0.0.0.0 --client.toolbarMode viewer
+    command: streamlit run src/ragbench/ui/app.py --server.port 8501 --server.address 0.0.0.0
     ports:
-      - "8502:8501"
+      - "127.0.0.1:8502:8501"
     networks:
       - app-network
       - llm-net
@@ -79,6 +76,7 @@ services:
     env_file: [.env]
     environment:
       DB_HOST: db
+      DB_PORT: 5432
       LLM_BASE_URL: http://llm-central:8080/v1
     volumes:
       - ./data:/app/data
@@ -98,7 +96,7 @@ volumes:
 
 networks:
   app-network:
-  # Cree par `make up` dans llm-service. En "external" pour qu'un seul
+  # Cree par LLM-Service. En "external" pour qu'un seul
   # compose en soit proprietaire.
   llm-net:
     external: true

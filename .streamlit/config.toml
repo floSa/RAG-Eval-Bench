@@ -1,0 +1,6 @@
+# Lu en local et dans l'image Docker.
+[browser]
+gatherUsageStats = false   # sinon Streamlit envoie des statistiques a son editeur
+
+[client]
+toolbarMode = "viewer"
