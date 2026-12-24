@@ -106,7 +106,7 @@ une technique sur vingt « gagnerait » par hasard.
 |---|---|
 | Déploiement | On-premise strict. Aucun appel sortant vers un fournisseur de LLM. |
 | Matériel | Un seul GPU **NVIDIA RTX 4060 Ti, 16 Go**. Contraint la taille des modèles et le parallélisme. |
-| Service LLM | Mutualisé avec les autres projets via le dépôt `llm-service` (Ollama central). Le banc ne lance pas son propre serveur d'inférence. |
+| Service LLM | Mutualisé avec les autres projets via le dépôt `LLM-Service`. Le banc ne lance pas son propre serveur d'inférence. |
 | Licences | Open-source uniquement. Voir le tableau du [README](../README.md#licences--composants). |
 | Python | **3.12**, géré par `uv`. Source de vérité : `pyproject.toml` + `uv.lock`. |
 
@@ -161,7 +161,7 @@ des résultats.
 | Paquets | uv + `pyproject.toml` / `uv.lock` | MIT / Apache-2.0 |
 | Base de données | PostgreSQL 17 + pgvector | PostgreSQL License / MIT |
 | Accès base | psycopg 3.3 | **LGPL-3.0-only** |
-| Inférence | Ollama (dépôt `llm-service`), API OpenAI-compatible | MIT |
+| Inférence | Dépôt `LLM-Service` (LiteLLM), API OpenAI-compatible | MIT |
 | CLI | typer + rich | MIT |
 | Interface | Streamlit 1.60 | Apache-2.0 |
 | Frameworks d'évaluation | Ragas 0.4, DeepEval 4.1 | Apache-2.0 |
@@ -343,7 +343,7 @@ Trois niveaux, avec un objectif de preuve distinct.
 
 | Niveau | Commande | Ce qu'on prouve |
 |---|---|---|
-| Unitaire | `uv run pytest -m "not regression"` | Les briques déterministes sont justes : découpage sans perte, hash stable, nDCG borné, appariement des résultats de frameworks. **84 tests.** |
+| Unitaire | `uv run pytest -m "not regression"` | Les briques déterministes sont justes : découpage sans perte, hash stable, nDCG borné, appariement des résultats de frameworks. |
 | Non-régression | `uv run pytest tests/test_regression.py` | La qualité mesurée n'a pas baissé. Les assertions portent sur la **borne basse** de l'intervalle de confiance, pour échouer sur une régression établie et non sur un tirage défavorable. **7 tests.** |
 | Bout en bout | `ragbench doctor` puis une campagne | La chaîne complète répond : Postgres, pgvector, modèles provisionnés, conteneurs sur `llm-net`. |
 

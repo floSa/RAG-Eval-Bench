@@ -6,39 +6,19 @@
 ![uv](https://img.shields.io/badge/uv-package_manager-DE5FE9?logo=uv&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17_+_pgvector-4169E1?logo=postgresql&logoColor=white)
-![Streamlit](https://img.shields.io/badge/Streamlit-1.60-FF4B4B?logo=streamlit&logoColor=white)
-![Ollama](https://img.shields.io/badge/Ollama-service_central-000000?logo=ollama&logoColor=white)
+![Streamlit](https://img.shields.io/badge/Streamlit-1.69-FF4B4B?logo=streamlit&logoColor=white)
+![LiteLLM](https://img.shields.io/badge/LiteLLM-service_central-000000)
 
-## Par où commencer
+| Je veux… | Lire |
+|---|---|
+| Apprendre à évaluer un RAG et à décider | [docs/EVALUER-SANS-SE-TROMPER.md](docs/EVALUER-SANS-SE-TROMPER.md) |
+| Lancer une première campagne | [Démarrage](#démarrage) |
+| Évaluer mes propres documents | [docs/PREREQUIS.md](docs/PREREQUIS.md), puis [docs/BRANCHER-SES-DONNEES.md](docs/BRANCHER-SES-DONNEES.md) |
+| Voir les mesures faites et leur lecture | [docs/METHODOLOGIE.md](docs/METHODOLOGIE.md) |
+| Comprendre un mot | [docs/GLOSSAIRE.md](docs/GLOSSAIRE.md) |
 
-Deux branches, un seul code.
-
-| Objectif | Branche | À lire en premier |
-|---|---|---|
-| Voir la démarche sur un cas concret, avec résultats et interprétation | `main` (cette branche) | [docs/METHODOLOGIE.md](docs/METHODOLOGIE.md) |
-| Évaluer **son** RAG sur **ses** données | `outil` | [docs/PREREQUIS.md](docs/PREREQUIS.md) |
-
-- `main` : corpus public MultiHop-RAG, déjà annoté, avec les mesures et leur lecture.
-- `outil` : même code, sans les résultats du corpus public, avec les consignes pour
-  brancher ses propres données.
-- Les prérequis sont identiques dans les deux branches : [docs/PREREQUIS.md](docs/PREREQUIS.md).
-- Le code est modifié sur `main`, puis fusionné dans `outil`.
-
----
-
-## Sommaire
-
-- [Ce que fait le projet](#ce-que-fait-le-projet)
-- [Architecture](#architecture)
-- [Démarrage](#démarrage)
-- [Configuration](#configuration)
-- [Commandes](#commandes)
-- [Résultats de référence](#résultats-de-référence)
-- [Tests](#tests)
-- [Structure du projet](#structure-du-projet)
-- [Dépannage](#dépannage)
-- [Licences & composants](#licences--composants)
-- [Documentation détaillée](#documentation-détaillée)
+La branche `outil` porte une version plus ancienne, sans les résultats du corpus public.
+Elle n'a ni le branchement au service central, ni les corrections de décembre 2026.
 
 ---
 
@@ -58,8 +38,11 @@ découlent, et elles structurent tout le projet.
    métrique, il produit une opinion. Le banc le calibre contre la vérité terrain et
    publie son κ de Cohen.
 
-Tout fonctionne **sans aucun appel réseau sortant** : corpus local, modèles servis par
-le service LLM central (dépôt `LLM-Service`, proxy LiteLLM).
+Une campagne ne fait **aucun appel vers Internet** : corpus local, modèles servis par le
+service LLM central (dépôt `LLM-Service`). Les statistiques d'usage de Ragas, DeepEval et
+Streamlit sont coupées. Seul le téléchargement du corpus public sort de la machine.
+
+Le banc évalue **son propre RAG**, réglé par fichier. Il n'interroge pas un RAG existant.
 
 ---
 
@@ -69,7 +52,7 @@ le service LLM central (dépôt `LLM-Service`, proxy LiteLLM).
 |---|---|
 | `configs/*.yml` | Configurations de pipeline et matrices d'expérience, versionnées |
 | `src/ragbench/rag/` | Le pipeline **évalué** : découpage, recherche, génération |
-| `src/ragbench/evaluators/` | Les sept évaluateurs, dont cinq déterministes |
+| `src/ragbench/evaluators/` | Les sept évaluateurs, dont trois sans modèle (`ir`, `answer`, `nuggets`) |
 | `src/ragbench/runner/` | Exécution des campagnes, comparaison, calibration |
 | `src/ragbench/ui/` | Tableau de bord Streamlit |
 | PostgreSQL + pgvector | Corpus, embeddings, runs, prédictions, scores, annotations |
@@ -101,13 +84,8 @@ flowchart LR
   ev -.->|OpenAI-compatible| llm
 ```
 
-Deux identités distinctes, et la distinction fait gagner des heures de GPU :
-
-- `hash()` — identité d'une configuration complète. Deux runs de même hash sont
-  comparables, les autres non.
-- `index_hash()` — identité de l'index de corpus, fonction du seul couple
-  (découpage, embedder). Comparer `top_k=5` et `top_k=10` **ne réindexe pas** les
-  609 documents. Une matrice de 8 configurations ne construit que **2 index**.
+Changer `top_k` ou le prompt **ne réindexe pas** le corpus : l'index ne dépend que du
+découpage et du modèle d'embedding.
 
 Détail complet dans [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -115,32 +93,25 @@ Détail complet dans [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Démarrage
 
-**Prérequis** : le service LLM central (dépôt `LLM-Service`) doit tourner : il fournit
-l'API sur `http://127.0.0.1:8080/v1` et le réseau Docker `llm-net`. Alias utilisés :
-`chat` (génération et juge, Qwen3.5-4B), `embed` (bge-m3, **1024 dimensions**),
-`rerank` (bge-reranker-v2-m3). La clé est la clé propre de l'application (jamais la clé
-maîtresse de `LLM-Service`), écrite dans le `.env` de ce projet (non suivi par git) par
-`cle.sh creer` (procédure : `LLM-Service/docs/brancher-une-application.md`).
+**Prérequis** : Docker, `uv`, et le service LLM central (dépôt `LLM-Service`) démarré. Il
+fournit l'API sur `http://127.0.0.1:8080/v1`, le réseau Docker `llm-net` et les modèles
+`chat` (Qwen3.5-4B) et `embed` (bge-m3).
 
 ```bash
+cp .env.example .env
 docker compose up -d db
 uv sync --extra ui
-cp .env.example .env
-~/mes_projets/Projet-IA/LLM-Service/scripts/cle.sh creer rag-eval-bench \
+~/mes_projets/Projet-IA/LLM-Service/service/scripts/cle.sh creer rag-eval-bench \
   --dans "$PWD/.env" --noms LLM_BASE_URL,LLM_API_KEY --hote
 uv run ragbench db init
 uv run ragbench doctor
 ```
 
-Révocation : `scripts/cle.sh revoquer rag-eval-bench` ; consommation :
-`scripts/cle.sh consommation` (depuis le dépôt `LLM-Service`). Essai réel du 14/11/2026
-avec la clé propre `rag-eval-bench` :
-`LLMClient().complete('Dis bonjour en un mot.', model='chat', max_tokens=50, thinking=False)`
-→ « Bonjour », 533 ms.
+`cle.sh` crée la clé propre du projet et l'écrit dans `.env`, non suivi par git (procédure :
+`LLM-Service/documentation/brancher-une-application.md`).
 
-`doctor` doit afficher Postgres, l'extension `vector` et la liste des modèles. Le lancer
-avant toute campagne : découvrir à la question 400 qu'un modèle manque coûte une heure
-de GPU.
+`doctor` doit afficher PostgreSQL, l'extension `vector` et la liste des modèles. Le lancer
+avant toute campagne.
 
 Première campagne :
 
@@ -148,10 +119,14 @@ Première campagne :
 mkdir -p data/raw
 curl -sSL -o data/raw/corpus.json https://huggingface.co/datasets/yixuantt/MultiHopRAG/resolve/main/corpus.json
 curl -sSL -o data/raw/MultiHopRAG.json https://huggingface.co/datasets/yixuantt/MultiHopRAG/resolve/main/MultiHopRAG.json
-uv run ragbench dataset load multihop-rag --sample 200
+uv run ragbench dataset load multihop-rag --sample 200 --test 200
 uv run ragbench run configs/baseline.yml --dataset multihop-rag
+uv run ragbench runs
 uv run ragbench eval run 1
+uv run ragbench show 1
 ```
+
+`--sample` donne les questions pour régler, `--test` celles qu'on garde pour conclure.
 
 | Accès | URL | Lancement |
 |---|---|---|
@@ -167,18 +142,6 @@ Deux niveaux, et la distinction est structurante : ce qui est dans `.env` ne doi
 **jamais** changer un résultat d'évaluation ; ce qui change un résultat vit dans
 `configs/*.yml` et entre dans le hash de la configuration.
 
-### Réindexer après le passage à `embed` (bge-m3, 1024 dimensions)
-
-Les index construits avec `nomic-embed-text` (768 dimensions) restent intacts et
-lisibles uniquement avec cet embedder. La colonne `chunks.embedding` n'a pas de dimension
-fixe et l'`index_hash` dépend de l'embedder : toute configuration qui utilise
-`embedder: embed` crée **automatiquement un nouvel index** (nouvel `index_id`) sans
-toucher aux anciens. Pour réindexer : lancer la campagne avec la configuration à jour
-(`uv run ragbench run configs/baseline.yml`, par exemple) ; l'index est construit au
-premier appel. Pour conserver l'ancien comportement, garder `embedder: nomic-embed-text:latest`
-et ses préfixes `search_document: ` / `search_query: ` dans la configuration (le service
-central ne le sert pas).
-
 ### Infrastructure — `.env`
 
 | Variable | Défaut | Effet |
@@ -188,7 +151,7 @@ central ne le sert pas).
 | `DB_USER` / `DB_PASSWORD` | `postgres` / `postgres` | Identifiants. À changer hors usage local |
 | `DB_NAME` | `ragbench` | Base cible, créée par `ragbench db init` |
 | `LLM_BASE_URL` | `http://127.0.0.1:8080/v1` | Endpoint OpenAI-compatible. `http://llm-central:8080/v1` dans `llm-net` |
-| `LLM_API_KEY` | *(vide)* | **Obligatoire** : clé propre `rag-eval-bench` (`LLM-Service/scripts/cle.sh creer`), jamais la clé maîtresse. Dans `.env` uniquement |
+| `LLM_API_KEY` | *(vide)* | **Obligatoire** : clé propre `rag-eval-bench` (`LLM-Service/service/scripts/cle.sh creer`), jamais la clé maîtresse. Dans `.env` uniquement |
 | `LLM_CONCURRENCY` | `4` | Appels LLM simultanés. Demander plus que le service central n'absorbe ne fait que remplir sa file |
 | `LLM_TIMEOUT_S` | `180` | Délai d'expiration par appel |
 | `LLM_MAX_RETRIES` | `3` | Tentatives avant échec, avec repli exponentiel |
@@ -218,24 +181,24 @@ uv run ragbench run configs/experiments/retrieval.yml --matrix --dataset multiho
 
 | Commande | Rôle |
 |---|---|
-| `ragbench doctor` | Postgres, pgvector et modèles disponibles |
+| `ragbench doctor` | Base, extension et modèles disponibles |
 | `ragbench db init` / `db stats` | Créer le schéma / compter le contenu |
-| `ragbench dataset list` / `dataset load <nom> --sample N` | Corpus disponibles / charger avec échantillon stratifié |
-| `ragbench config show <fichier>` / `config matrix <fichier>` | Hash et avertissements / développer une matrice |
-| `ragbench index <config> --dataset <nom>` | Construire l'index de corpus |
-| `ragbench run <config> [--matrix]` | Exécuter une campagne |
-| `ragbench diagnose recall-curve <config>` | Couverture des faits selon le nombre de passages, sans génération : le plafond vient-il de la recherche ou de `top_k` ? |
-| `ragbench diagnose compare <A> <B>` | Verdict apparié sur la recherche seule, corrigé par Holm, avec la latence. `<config>` accepte `fichier.yml:variante` |
-| `ragbench eval list` / `eval run <id> -e <évaluateur>` | Évaluateurs disponibles / noter un run |
+| `ragbench dataset load <nom> --sample N --test M` | Charger un corpus et répartir ses questions |
+| `ragbench config show <fichier>` / `config matrix <fichier>` | Empreinte et avertissements / développer une matrice |
+| `ragbench run <config> --dataset <nom> [--matrix] [--split test]` | Exécuter une campagne |
+| `ragbench runs` | Derniers runs, avec leur numéro et leur statut |
+| `ragbench eval run <id> [-e <évaluateur>]` | Noter un run |
 | `ragbench show <id>` | Métriques d'un run avec intervalles de confiance |
-| `ragbench compare <A> <B>` | Test apparié entre deux runs |
-| `ragbench report [runs…]` | Tableau comparatif multi-runs |
-| `ragbench calibrate <id>` | Confronter les juges à la vérité terrain (κ de Cohen) |
-| `ragbench leaderboard` | Classement des runs sur une métrique |
+| `ragbench compare <A> <B> [--metric …] [--marge 0.05]` | Test apparié et conclusion |
+| `ragbench report [runs…]` / `leaderboard` | Tableaux de plusieurs runs |
+| `ragbench calibrate <id> [--reference human]` | Confronter un juge à la vérité terrain ou à une personne |
+| `ragbench diagnose recall-curve <config>` | La recherche plafonne-t-elle à cause de `top_k` ? |
+| `ragbench diagnose compare <A> <B>` | Comparer la recherche seule, sans génération |
 
 Options utiles de `eval run` : `-o max_samples=40` pour borner le coût,
-`-o judge=llama3.2:3b` pour rejuger un run existant avec un autre juge (les scores sont
-alors stockés sous `évaluateur@juge`).
+`-o judge=gemma-4-e4b` pour noter avec un autre juge (scores rangés sous
+`évaluateur@juge`). Avant de croire un juge :
+`uv run python scripts/epreuve_du_juge.py --juge gemma-4-e4b`.
 
 ---
 
@@ -243,6 +206,10 @@ alors stockés sous `évaluateur@juge`).
 
 MultiHop-RAG, 200 questions stratifiées, `gemma4:e4b` + `nomic-embed-text` (mesures historiques, avant le passage au service central). Détail et
 méthode dans [docs/METHODOLOGIE.md](docs/METHODOLOGIE.md).
+
+> **Note du 24/12/2026.** Ces chiffres datent d'avant les corrections de décembre et
+> d'autres modèles : ils ne se comparent pas à un run d'aujourd'hui. Ce qui tient et ce qui
+> est à remesurer : [METHODOLOGIE, note du 24/12/2026](docs/METHODOLOGIE.md#note-du-24122026--ce-que-valent-ces-chiffres).
 
 | Question | Réponse | Statut |
 |---|---|---|
@@ -265,17 +232,18 @@ le prompt ne servira à rien tant que la couverture factuelle est à ce niveau.
 uv run pytest -m "not regression"
 ```
 
-**84 tests** unitaires, sans base ni GPU. Ils portent prioritairement sur ce qui échoue
-en silence : un appariement positionnel qui permute des scores ne change aucune moyenne
-agrégée, un découpage qui perd du texte ne lève aucune erreur.
+Sans autre réglage, les tests unitaires tournent sans base ni carte graphique, et les
+campagnes entières (vraie base, faux modèle) sont ignorées. Pour les lancer aussi :
 
 ```bash
-RAGBENCH_BASELINE_RUN=18 uv run pytest tests/test_regression.py
+docker run -d --rm --name ragbench-test -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD=postgres pgvector/pgvector:pg17
+RAGBENCH_TEST_DB_PORT=55432 uv run pytest -m "not regression"
+docker stop ragbench-test
 ```
 
-**7 tests** de non-régression, lus depuis la base. Les assertions portent sur la **borne
-basse** de l'intervalle de confiance, pour échouer quand une régression est établie et
-non quand le tirage a été défavorable. Ignorés si aucune campagne n'a tourné.
+`tests/test_regression.py` vérifie un vrai run : `RAGBENCH_BASELINE_RUN=18 uv run pytest
+tests/test_regression.py`. Il échoue quand la **borne basse** de l'intervalle passe sous un
+plancher. Ces planchers datent des anciens modèles : à relever après une nouvelle référence.
 
 ---
 
@@ -285,16 +253,17 @@ non quand le tirage a été défavorable. Ignorés si aucune campagne n'a tourn�
 .
 ├── configs/                       # configurations et matrices d'expérience (versionnées)
 │   ├── baseline.yml               #   référence
-│   └── experiments/               #   retrieval, generation, abstention
+│   └── experiments/               #   une matrice par question posée
 ├── docker/Dockerfile              # image unique : ui et runner
 ├── docker-compose.yml             # db + ui + runner (+ llm-net externe)
 ├── docs/                          # documentation détaillée
+├── scripts/                       # épreuve du juge, étalonnage
 ├── src/ragbench/
 │   ├── config.py                  # PipelineConfig : hash, index_hash, avertissements
 │   ├── settings.py                # infrastructure — jamais dans le hash
 │   ├── llm.py                     # accès aux modèles, OpenAI-compatible
 │   ├── db.py + schema.sql         # accès Postgres et schéma
-│   ├── stats.py                   # bootstrap, test apparié, McNemar, kappa
+│   ├── stats.py                   # bootstrap, permutation, Holm, équivalence, kappa
 │   ├── cli.py                     # interface en ligne de commande
 │   ├── rag/                       # le pipeline ÉVALUÉ
 │   │   ├── chunking.py            #   fixed / recursive / sentence / document
@@ -306,7 +275,7 @@ non quand le tirage a été défavorable. Ignorés si aucune campagne n'a tourn�
 │   ├── evaluators/                # native.* + adaptateurs ragas / deepeval
 │   ├── runner/                    # campaign, evaluate, compare, calibrate
 │   └── ui/                        # tableau de bord Streamlit
-└── tests/                         # 84 unitaires + 7 de non-régression
+└── tests/                         # unitaires, campagnes entières, non-régression
 ```
 
 ---
@@ -319,6 +288,9 @@ non quand le tirage a été défavorable. Ignorés si aucune campagne n'a tourn�
 | `doctor` : inférence ko | `llm-net` absent, service central arrêté ou clé `LLM_API_KEY` absente/fausse (401) | Démarrer `LLM-Service` ; vérifier `.env` |
 | Réponses vides, sans erreur | Le budget `max_tokens` est consommé par le raisonnement du modèle | Le client coupe la réflexion par défaut (`enable_thinking=False`) ; si `thinking: true`, relever `max_tokens` |
 | Recherche lexicale sans résultat | Question composée uniquement de mots-outils | Comportement normal : la requête ne produit aucun lexème |
+| `modele(s) non servi(s)` | La configuration demande un modèle absent du service | Choisir parmi les modèles listés, ou `-o judge=…` pour un juge |
+| « documents ont changé » | L'index a été bâti sur une version précédente du corpus | `ragbench index <config> --dataset <nom> --force` |
+| Run en statut `failed` | Plus de 5 % de questions en panne | Réparer le service, relancer la campagne |
 | Évaluateur `indisponible` dans `eval list` | Extra non installé | `uv sync --extra ragas` ou `--extra deepeval` — la raison exacte est affichée |
 | Campagne très lente | Le service central sérialise les appels | Ajuster `LLM_CONCURRENCY` |
 | Ragas expire | Beaucoup d'appels de jugement par question | `-o max_samples=…` |
@@ -361,11 +333,12 @@ Aucun fichier `LICENSE` n'est présent à la racine du dépôt à ce jour.
 
 | Document | Contenu |
 |---|---|
-| **[docs/GLOSSAIRE.md](docs/GLOSSAIRE.md)** | Chaque terme en **français simple**, sans formule. **Commencez par là si le domaine ne vous est pas familier.** |
-| **[docs/PREREQUIS.md](docs/PREREQUIS.md)** | **Ce qu'il faut réunir avant d'évaluer son RAG** : données, annotation, infrastructure, liste de contrôle. Une page. |
-| **[docs/BRANCHER-SES-DONNEES.md](docs/BRANCHER-SES-DONNEES.md)** | **Reprendre le banc sur VOS documents** : charger un corpus, construire la vérité terrain, combien annoter, les pièges. |
-| [docs/METHODOLOGIE.md](docs/METHODOLOGIE.md) | Ce que le banc **mesure** et pourquoi on peut le croire : métriques, statistiques, résultats. Commence par une synthèse en un tableau. |
-| [docs/JUGES.md](docs/JUGES.md) | Tout sur les **juges LLM** : reproductibilité, calibration, comparaison de 4 modèles, le plafond atteignable |
-| [docs/ETAT-DE-L-ART.md](docs/ETAT-DE-L-ART.md) | L'**état de l'art** au 28/09/2026 : ce que les mesures indépendantes disent des techniques, juges, générateurs de tests et parseurs, et les briques récupérables |
-| [docs/CADRAGE.md](docs/CADRAGE.md) | Le **pourquoi** : objectifs, périmètre, contraintes, hypothèses, décisions, roadmap |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Le **comment** : services, flux, schéma de base, décisions techniques, limites |
+| [docs/EVALUER-SANS-SE-TROMPER.md](docs/EVALUER-SANS-SE-TROMPER.md) | Les huit décisions d'une évaluation, dans l'ordre |
+| [docs/GLOSSAIRE.md](docs/GLOSSAIRE.md) | Chaque terme en français simple |
+| [docs/PREREQUIS.md](docs/PREREQUIS.md) | Ce qu'il faut réunir avant de commencer |
+| [docs/BRANCHER-SES-DONNEES.md](docs/BRANCHER-SES-DONNEES.md) | Charger ses documents, construire la vérité terrain |
+| [docs/METHODOLOGIE.md](docs/METHODOLOGIE.md) | Métriques, statistiques et résultats publiés |
+| [docs/JUGES.md](docs/JUGES.md) | Ce qui a été mesuré sur les juges |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Services, flux, schéma, décisions, limites |
+| [docs/CADRAGE.md](docs/CADRAGE.md) | Objectifs, périmètre, feuille de route |
+| [docs/ETAT-DE-L-ART.md](docs/ETAT-DE-L-ART.md) | Veille arrêtée au 28/09/2026 |
