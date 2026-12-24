@@ -229,6 +229,8 @@ class Calibration:
     # genereux ; les deux chiffres ne disent pas la meme chose.
     false_positive_rate: float
     false_negative_rate: float
+    kappa_low: float = float("nan")
+    kappa_high: float = float("nan")
 
     def verdict(self) -> str:
         if math.isnan(self.kappa):
@@ -243,6 +245,19 @@ class Calibration:
 
 
 REFERENCE_METRIC = ("native.answer", "contains")
+# Annotations saisies a la main dans l'onglet Annotation. Les annotations
+# derivees (`ground_truth`, etalon externe) n'en font jamais partie.
+HUMAN = ("human", "correct")
+
+
+def human_labels(conn, run_id: int) -> dict[int, float]:
+    """Verdicts humains d'un run ; -1 = question passee par l'annotateur."""
+    rows = conn.execute(
+        "SELECT question_id, value FROM annotations "
+        "WHERE run_id = %s AND annotator = %s AND metric = %s",
+        (run_id, *HUMAN),
+    ).fetchall()
+    return {r["question_id"]: float(r["value"]) for r in rows}
 
 
 def calibrate(
@@ -268,6 +283,8 @@ def calibrate(
     fidelite, seule une annotation humaine tranche — d'ou l'onglet
     Annotation, qui reste necessaire.
 
+    Avec reference=HUMAN, la reference est l'annotation humaine.
+
     Les valeurs de reference sont aussi ecrites dans `annotations` sous
     l'annotateur `ground_truth`, pour qu'elles apparaissent a cote des
     annotations humaines et que les deux soient comparables.
@@ -275,7 +292,16 @@ def calibrate(
     settings = settings or default_settings
 
     with db.connect(settings) as conn:
-        ref_series = metric_series(conn, run_id, reference[0], reference[1])
+        if reference == HUMAN:
+            seed_annotations = False
+            labels = {q: v for q, v in human_labels(conn, run_id).items() if v >= 0}
+            ref_series = MetricSeries(run_id, *HUMAN, labels)
+            if not labels:
+                raise ValueError(
+                    f"aucune annotation humaine sur le run {run_id} — onglet Annotation"
+                )
+        else:
+            ref_series = metric_series(conn, run_id, reference[0], reference[1])
         if not ref_series.by_question:
             raise ValueError(
                 f"reference '{reference[0]}/{reference[1]}' absente du run {run_id} — "
@@ -317,8 +343,11 @@ def calibrate(
             fp = sum(1 for a, b in zip(ref_bin, judge_bin, strict=True) if a == 0 and b == 1)
             fn = sum(1 for a, b in zip(ref_bin, judge_bin, strict=True) if a == 1 and b == 0)
 
+            low, high = stats.kappa_interval(ref_bin, judge_bin)
             out.append(
                 Calibration(
+                    kappa_low=low,
+                    kappa_high=high,
                     evaluator=evaluator,
                     metric=metric,
                     kappa=stats.cohen_kappa(ref_bin, judge_bin),

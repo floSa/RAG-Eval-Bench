@@ -174,3 +174,19 @@ class TestHolm:
         from ragbench.stats import holm
 
         assert holm([0.03]) == [0.03]
+
+
+class TestIntervalleDuKappa:
+    def test_large_sur_un_petit_echantillon(self):
+        """Le meilleur juge publie valait 0,458 sur 48 reponses : l'intervalle
+        couvre « faible » comme « substantiel »."""
+        import math
+
+        from ragbench.stats import cohen_kappa, kappa_interval
+
+        ref = [1] * 16 + [0] * 32
+        juge = [1] * 10 + [0] * 6 + [1] * 6 + [0] * 26
+        low, high = kappa_interval(ref, juge)
+        assert low < cohen_kappa(ref, juge) < high
+        assert high - low > 0.4
+        assert math.isnan(kappa_interval([1] * 10, [1] * 10)[0])

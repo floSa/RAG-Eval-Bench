@@ -246,6 +246,28 @@ def cohen_kappa(rater_a: list[float], rater_b: list[float]) -> float:
     return (observed - expected) / (1 - expected)
 
 
+def kappa_interval(
+    rater_a: list[float], rater_b: list[float], *, n_boot: int = 2000, seed: int = 42
+) -> tuple[float, float]:
+    """Intervalle a 95 % du kappa, par bootstrap sur les questions.
+
+    Avec 20 a 50 reponses jugees, un kappa affiche a 0,45 peut valoir 0,1 comme
+    0,7 : sans l'intervalle, on classe des juges sur du bruit.
+    """
+    n = len(rater_a)
+    rng = random.Random(seed)
+    values = []
+    for _ in range(n_boot):
+        idx = [rng.randrange(n) for _ in range(n)]
+        k = cohen_kappa([rater_a[i] for i in idx], [rater_b[i] for i in idx])
+        if not math.isnan(k):
+            values.append(k)
+    if not values:
+        return float("nan"), float("nan")
+    values.sort()
+    return values[int(0.025 * len(values))], values[min(len(values) - 1, int(0.975 * len(values)))]
+
+
 def required_n(effect: float, *, baseline: float = 0.5, power: float = 0.8) -> int:
     """Taille d'echantillon approximative pour detecter un ecart donne.
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -27,6 +28,7 @@ PORT = os.environ.get("RAGBENCH_TEST_DB_PORT")
 pytestmark = pytest.mark.skipif(not PORT, reason="RAGBENCH_TEST_DB_PORT non defini")
 
 JEU = "multihop-rag"
+PAGE = Path(runner.__file__).parents[1] / "ui" / "app.py"
 
 
 @pytest.fixture(scope="module")
@@ -121,3 +123,36 @@ def test_renoter_ne_melange_pas_deux_reglages(runs, cfg):
     noter(cfg, runs["k1"], "native.nuggets", nugget_mode="judge", max_samples=5)
     assert len(scores(cfg, runs["k1"], "native.nuggets@chat")) >= 5
     noter(cfg, runs["k1"], "native.nuggets")
+
+
+def test_le_tableau_de_bord_ne_prend_pas_la_reference_pour_un_humain(runs, cfg):
+    """`calibrate` ecrit ses valeurs dans `annotations`. L'onglet les relisait
+    toutes : il annoncait chaque question « annotee » et un kappa humain de 1."""
+    from streamlit.testing.v1 import AppTest
+
+    run_id = runs["k5"]
+    runner.calibrate(run_id, settings=cfg)
+    with db.connect(cfg) as conn:
+        assert runner.human_labels(conn, run_id) == {}
+        assert conn.execute("SELECT count(*) AS n FROM annotations").fetchone()["n"] > 0
+
+    app = AppTest.from_file(str(PAGE), default_timeout=60).run()
+    assert not app.exception
+    app.selectbox(key="annot_run").set_value(run_id).run()
+    assert not app.exception
+    assert any(c.value == "0 question(s) deja annotee(s)" for c in app.caption)
+
+    # Dix verdicts humains, dont trois opposes a `contains` : accord de 7/10.
+    justes = [(s["question_id"], s["value"]) for s in scores(cfg, run_id, "native.answer")
+              if s["metric"] == "contains"][:10]
+    with db.connect(cfg) as conn:
+        for i, (q, v) in enumerate(justes):
+            conn.execute(
+                "INSERT INTO annotations (run_id, question_id, metric, value) "
+                "VALUES (%s, %s, 'correct', %s)", (run_id, q, 1 - v if i < 3 else v),
+            )
+        conn.commit()
+    accord = {f"{c.evaluator}/{c.metric}": c
+              for c in runner.calibrate(run_id, reference=runner.HUMAN, settings=cfg)}
+    assert accord["native.answer/contains"].n == 10
+    assert accord["native.answer/contains"].raw_agreement == pytest.approx(0.7)

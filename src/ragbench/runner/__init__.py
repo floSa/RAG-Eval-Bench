@@ -2,6 +2,7 @@
 
 from .campaign import CampaignReport, run_campaign
 from .compare import (
+    HUMAN,
     Calibration,
     ComparisonResult,
     RunSummary,
@@ -9,6 +10,7 @@ from .compare import (
     calibrate,
     compare,
     compare_all,
+    human_labels,
     leaderboard,
     metric_series,
     summarize,
@@ -16,6 +18,7 @@ from .compare import (
 from .evaluate import EvalReport, evaluate_run
 
 __all__ = [
+    "HUMAN",
     "CampaignReport",
     "run_campaign",
     "EvalReport",
@@ -27,6 +30,7 @@ __all__ = [
     "calibrate",
     "compare",
     "compare_all",
+    "human_labels",
     "leaderboard",
     "metric_series",
     "summarize",

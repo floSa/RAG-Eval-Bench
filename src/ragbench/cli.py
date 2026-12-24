@@ -754,7 +754,8 @@ def calibrate_cmd(
     run_id: int,
     reference: str = typer.Option(
         "native.answer/contains",
-        help="Metrique servant de reference. Doit etre deterministe.",
+        help="Metrique deterministe servant de reference, ou `human` pour les "
+             "annotations saisies dans le tableau de bord.",
     ),
 ) -> None:
     """Confronte chaque juge a une reference deterministe.
@@ -768,7 +769,8 @@ def calibrate_cmd(
     valider un juge de fidelite, l'annotation humaine reste necessaire.
     """
     evaluator, _, metric = reference.partition("/")
-    results = runner.calibrate(run_id, reference=(evaluator, metric))
+    human = reference == "human"
+    results = runner.calibrate(run_id, reference=runner.HUMAN if human else (evaluator, metric))
 
     if not results:
         console.print(
@@ -779,13 +781,14 @@ def calibrate_cmd(
 
     # Colonne du nom sans repli : un nom de juge coupe sur cinq lignes rend
     # le tableau illisible, et c'est la colonne qu'on lit en premier.
-    table = Table("Juge / metrique", "kappa", "Accord", "Genereux", "Severe", "n")
+    table = Table("Juge / metrique", "kappa", "IC 95 %", "Accord", "Genereux", "Severe", "n")
     table.columns[0].no_wrap = True
     for res in results:
         kappa = "[dim]indefini[/]" if math.isnan(res.kappa) else f"{res.kappa:+.3f}"
         table.add_row(
             escape(f"{res.evaluator}/{res.metric}"),
             kappa,
+            f"[{res.kappa_low:+.2f}, {res.kappa_high:+.2f}]",
             f"{res.raw_agreement:.3f}",
             f"{res.false_positive_rate:.3f}",
             f"{res.false_negative_rate:.3f}",
@@ -805,6 +808,7 @@ def calibrate_cmd(
         "indulgent : les deux chiffres ne disent pas la meme chose.[/]"
     )
     console.print(
+        "[dim]Reference : annotations humaines.[/]" if human else
         f"[dim]Reference : {escape(reference)} (deterministe, derivee des reponses gold). "
         "Les valeurs sont aussi ecrites dans `annotations` sous l'annotateur "
         "`ground_truth`.[/]"

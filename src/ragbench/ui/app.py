@@ -15,10 +15,12 @@ aux chiffres des autres.
 
 from __future__ import annotations
 
+import random
+
 import pandas as pd
 import streamlit as st
 
-from ragbench import stats
+from ragbench import runner
 from ragbench.ui import data
 
 st.set_page_config(page_title="Banc d'evaluation RAG", page_icon="📐", layout="wide")
@@ -61,7 +63,7 @@ with tab_runs:
     display = runs[
         ["id", "label", "config", "dataset", "status", "n_questions", "n_failed", "started_at"]
     ]
-    st.dataframe(display, use_container_width=True, hide_index=True)
+    st.dataframe(display, width="stretch", hide_index=True)
 
     run_id = st.selectbox(
         "Detail du run", runs["id"], format_func=lambda i: f"{i} — {runs.set_index('id').loc[i, 'label']}"
@@ -84,7 +86,7 @@ with tab_runs:
                     {"moyenne": "{:.4f}", "ic_bas": "{:.4f}", "ic_haut": "{:.4f}",
                      "demi_largeur": "{:.4f}"}
                 ),
-                use_container_width=True, hide_index=True,
+                width="stretch", hide_index=True,
             )
             # La demi-largeur est la vraie information de precision : elle dit
             # quel ecart ce run est capable de detecter. Un ecart plus petit
@@ -101,7 +103,7 @@ with tab_runs:
             st.markdown("**Agregats de run**")
             st.dataframe(
                 aggregates.style.format({"valeur": "{:.4f}"}),
-                use_container_width=True, hide_index=True,
+                width="stretch", hide_index=True,
             )
 
     with right:
@@ -143,7 +145,7 @@ with tab_compare:
                     lambda v: "color: #2e7d32" if v is True else ("color: #999" if v is False else ""),
                     subset=["concluant"],
                 ),
-                use_container_width=True, hide_index=True,
+                width="stretch", hide_index=True,
             )
 
             n_sig = int(table["concluant"].sum())
@@ -220,7 +222,7 @@ with tab_failures:
         st.caption(f"{len(view)} question(s) sur {len(frame)}")
 
         columns = ["question_id", "type", "gold", "abstenu"] + score_columns
-        st.dataframe(view[columns], use_container_width=True, hide_index=True, height=260)
+        st.dataframe(view[columns], width="stretch", hide_index=True, height=260)
 
         if not view.empty:
             qid = st.selectbox("Inspecter la question", view["question_id"])
@@ -278,17 +280,14 @@ with tab_annotate:
         from ragbench import db as _db
 
         with _db.connect() as conn:
-            existing = conn.execute(
-                "SELECT question_id, metric, value FROM annotations WHERE run_id = %s",
-                (int(run_h),),
-            ).fetchall()
-        annotated = {(a["question_id"], a["metric"]): a["value"] for a in existing}
+            annotated = runner.human_labels(conn, int(run_h))
 
-        st.caption(f"{len({q for q, _ in annotated})} question(s) deja annotee(s)")
+        st.caption(f"{len(annotated)} question(s) deja annotee(s)")
 
-        pending = [
-            int(q) for q in frame["question_id"] if (q, "correct") not in annotated
-        ]
+        # Ordre tire au hasard (toujours le meme pour un run) : annoter les
+        # 30 premieres questions donnerait un echantillon biaise.
+        pending = [int(q) for q in frame["question_id"] if q not in annotated]
+        random.Random(int(run_h)).shuffle(pending)
         target = st.number_input("Objectif d'annotations", 10, 200, 30, step=10)
 
         if pending:
@@ -320,11 +319,11 @@ with tab_annotate:
                 data.predictions.clear()
                 st.rerun()
 
-            if c1.button("✅ Correcte", use_container_width=True):
+            if c1.button("✅ Correcte", width="stretch"):
                 _save(1.0)
-            if c2.button("❌ Incorrecte", use_container_width=True):
+            if c2.button("❌ Incorrecte", width="stretch"):
                 _save(0.0)
-            if c3.button("⏭️ Passer", use_container_width=True):
+            if c3.button("⏭️ Passer", width="stretch"):
                 _save(-1.0)
         else:
             st.success("Toutes les questions de ce run sont annotees.")
@@ -334,29 +333,22 @@ with tab_annotate:
             st.divider()
             st.markdown("### Accord entre les juges automatiques et l'annotation humaine")
 
-            human = {q: v for (q, m), v in annotated.items() if m == "correct" and v >= 0}
-            score_columns = [c for c in frame.columns if "/" in c]
-            rows = []
-            for column in score_columns:
-                indexed = frame.set_index("question_id")[column].dropna()
-                common = sorted(set(human) & set(indexed.index))
-                if len(common) < 5:
-                    continue
-                kappa = stats.cohen_kappa(
-                    [human[q] for q in common], [float(indexed.loc[q]) for q in common]
-                )
-                accord = sum(
-                    1 for q in common if round(human[q]) == round(float(indexed.loc[q]))
-                ) / len(common)
-                rows.append(
-                    {"metrique": column, "kappa": kappa, "accord_brut": accord, "n": len(common)}
-                )
+            human = {q: v for q, v in annotated.items() if v >= 0}
+            rows = [
+                {
+                    "metrique": f"{c.evaluator}/{c.metric}", "kappa": c.kappa,
+                    "ic_bas": c.kappa_low, "ic_haut": c.kappa_high,
+                    "accord_brut": c.raw_agreement, "n": c.n,
+                }
+                for c in (runner.calibrate(int(run_h), reference=runner.HUMAN) if human else [])
+            ]
 
             if rows:
                 table = pd.DataFrame(rows).sort_values("kappa", ascending=False)
                 st.dataframe(
-                    table.style.format({"kappa": "{:.3f}", "accord_brut": "{:.3f}"}),
-                    use_container_width=True, hide_index=True,
+                    table.style.format({c: "{:.3f}" for c in
+                                        ("kappa", "ic_bas", "ic_haut", "accord_brut")}),
+                    width="stretch", hide_index=True,
                 )
                 st.caption(
                     "L'accord brut seul est trompeur : sur un jeu ou 80 % des reponses "
@@ -380,7 +372,7 @@ with tab_data:
     if overview.empty:
         st.info("Aucun dataset. Lancer `ragbench dataset load multihop-rag --sample 200`.")
     else:
-        st.dataframe(overview, use_container_width=True, hide_index=True)
+        st.dataframe(overview, width="stretch", hide_index=True)
         st.caption(
             "`sans_reponse` compte les questions volontairement sans reponse dans le "
             "corpus. Elles sont exclues des metriques de retrieval (leur recall est "
