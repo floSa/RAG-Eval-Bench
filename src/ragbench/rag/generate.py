@@ -12,13 +12,14 @@ import re
 import time
 from dataclasses import dataclass
 
-from ..config import PipelineConfig
+from ..config import MAX_CONTEXT_CHARS, PipelineConfig
 from ..llm import LLMClient
 from .retrieve import Context
 
-# A incrementer des qu'un template est modifie. Entre dans le hash via
-# GenerationConfig.prompt_template ? Non — d'ou la verification explicite
-# faite par le runner, qui journalise cette version dans le run.
+# A incrementer des qu'un template est modifie. Le hash ne porte que le NOM du
+# template : cette version est donc ecrite dans runs.provenance, et `compare`
+# signale deux runs qui n'ont pas la meme. tests/test_generation.py echoue si
+# un texte change sans elle.
 PROMPT_VERSION = 1
 
 ABSTAIN_TOKEN = "INSUFFICIENT_CONTEXT"
@@ -107,7 +108,7 @@ class GenerationResult:
     thinking_chars: int = 0
 
 
-def format_context(contexts: list[Context], max_chars: int = 12000) -> str:
+def format_context(contexts: list[Context], max_chars: int = MAX_CONTEXT_CHARS) -> str:
     """Numerote les passages et borne la taille totale.
 
     La numerotation sert au template "cited" et au drill-down manuel. La
@@ -118,6 +119,10 @@ def format_context(contexts: list[Context], max_chars: int = 12000) -> str:
     total = 0
     for i, ctx in enumerate(contexts, start=1):
         block = f"[{i}] {ctx.text.strip()}"
+        if i == 1:
+            # Un premier passage plus long que la borne (strategy=document) est
+            # coupe, pas ecarte : sinon le generateur recevait un contexte VIDE.
+            block = block[:max_chars]
         if total + len(block) > max_chars:
             break
         parts.append(block)

@@ -21,6 +21,10 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
+# Taille maximale des passages transmis au generateur (cf. rag/generate.py).
+MAX_CONTEXT_CHARS = 12000
+
+
 class _Frozen(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -249,6 +253,18 @@ class PipelineConfig(_Frozen):
             out.append(
                 f"temperature={self.generation.temperature} : resultats non reproductibles, "
                 "les ecarts entre configs seront confondus avec le bruit d'echantillonnage"
+            )
+        per_passage = self.chunking.chunk_size + self.chunking.chunk_overlap
+        if self.chunking.strategy == "document":
+            out.append(
+                f"strategy=document : au-dela de {MAX_CONTEXT_CHARS} caracteres cumules, les "
+                "passages remontes sont coupes et le generateur ne les lit pas"
+            )
+        elif self.retrieval.top_k * per_passage > MAX_CONTEXT_CHARS:
+            out.append(
+                f"top_k={self.retrieval.top_k} x {per_passage} caracteres depasse les "
+                f"{MAX_CONTEXT_CHARS} transmis au generateur : les derniers passages comptent "
+                "dans le recall mais ne sont jamais lus"
             )
         if self.retrieval.rerank != "none" and self.retrieval.fetch_k <= self.retrieval.top_k:
             out.append(
