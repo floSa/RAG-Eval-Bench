@@ -160,6 +160,43 @@ def test_fidelite_calculee_a_la_main():
     assert par_question[1, "claim_recall"] == 1
 
 
+def test_le_juge_recoit_la_question():
+    """« Oskarn » seul n'affirme rien : 75 reponses justes sur 80 n'avaient
+    pas de note, et la couverture affichait 83 %."""
+    demandes = []
+
+    class Juge(FauxJuge):
+        async def complete_many(self, prompts, **_):
+            demandes.extend(prompts)
+            return await super().complete_many(prompts)
+
+    juge = Juge(["- The headquarters are in Oskarn.", "NONE"],
+                ["- The headquarters are in Oskarn.", "NONE"], ["SUPPORTED"], ["SUPPORTED"])
+    _, agregats = evaluer(
+        NativeClaims,
+        [prediction(1, docs=["A"], answer="Oskarn"), prediction(2, docs=["A"], answer="Oskarn")],
+        llm=juge,
+    )
+    assert "question 1" in demandes[0], "extraction"
+    assert "question 1" in demandes[-1], "rappel : la reponse est relue avec sa question"
+    assert agregats["coverage"] == 0.5
+
+
+@pytest.mark.parametrize("n_notees,verdict", [(1, False), (12, True)])
+def test_pas_de_cause_designee_sur_une_poignee_de_notes(n_notees, verdict):
+    """Une seule note sur 80 suffisait a conclure « agir sur le RETRIEVAL »."""
+    n = 12
+    claims = ["- une affirmation assez longue"] * n_notees + ["NONE"] * (n - n_notees)
+    lots = [claims, claims]
+    for _ in range(n_notees):
+        lots += [["SUPPORTED"], ["NEUTRAL"]]
+    _, agregats = evaluer(
+        NativeClaims, [prediction(i, docs=["A"], answer="r") for i in range(n)],
+        llm=FauxJuge(*lots),
+    )
+    assert ("attribution" in agregats) is verdict
+
+
 def test_juge_en_panne_donne_une_absence_pas_un_zero():
     fait = [{"document_external_id": "A", "fact": "un fait"}]
     p = prediction(1, docs=["A"], gold=["A"], gold_answer="Valve", answer="Valve")

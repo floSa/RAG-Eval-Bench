@@ -33,13 +33,20 @@ from typing import Any
 
 from .base import EvalContext, Score, register
 
-_EXTRACT_PROMPT = """Break the text below into atomic factual claims.
-Each claim must be a single standalone statement, understandable without the others.
+# La question est fournie : sans elle, une reponse courte (« Oskarn ») n'affirme
+# rien. Mesure du 24/12/2026 : 75 reponses justes sur 80 n'etaient pas notees.
+_EXTRACT_PROMPT = """Break the answer below into atomic factual claims.
+Each claim must be a single standalone statement, understandable without the question.
 Resolve pronouns to the entities they refer to.
+If the answer is only a name, a number, yes or no, use the question to write the full
+statement it makes. Do not judge the answer and do not add facts.
 Output one claim per line, prefixed by "- ". No preamble, no numbering.
-If the text states no factual claim, output exactly: NONE
+If the answer states no factual claim, output exactly: NONE
 
-Text:
+Question:
+{question}
+
+Answer:
 {text}
 
 Claims:"""
@@ -58,6 +65,8 @@ CONTRADICTED - the passages state the opposite
 NEUTRAL     - the passages neither support nor contradict the claim
 
 Answer:"""
+
+MIN_FOR_VERDICT = 10
 
 _NEGATED = re.compile(r"\bNOT\s+SUPPORTED\b|\bUNSUPPORTED\b")
 _LABEL = re.compile(r"\b(SUPPORTED|CONTRADICTED|NEUTRAL)\b")
@@ -127,11 +136,19 @@ class NativeClaims:
 
         # --- 1. extraction des claims, en un seul lot ---------------------
         answer_extractions = await ctx.llm.complete_many(
-            [_EXTRACT_PROMPT.format(text=(p["answer"] or "")[:3000]) for p in usable],
+            [
+                _EXTRACT_PROMPT.format(question=p["question"], text=(p["answer"] or "")[:3000])
+                for p in usable
+            ],
             model=model, role="judge", temperature=0.0, max_tokens=512, thinking=False,
         )
         gold_extractions = await ctx.llm.complete_many(
-            [_EXTRACT_PROMPT.format(text=(p.get("gold_answer") or "")[:3000]) for p in usable],
+            [
+                _EXTRACT_PROMPT.format(
+                    question=p["question"], text=(p.get("gold_answer") or "")[:3000]
+                )
+                for p in usable
+            ],
             model=model, role="judge", temperature=0.0, max_tokens=512, thinking=False,
         )
 
@@ -198,7 +215,10 @@ class NativeClaims:
                 gold_verdicts = await ctx.llm.complete_many(
                     [
                         _VERIFY_PROMPT.format(
-                            claim=c[:500], passages=(prediction["answer"] or "")[:3000]
+                            # Avec la question : « Oskarn » seul ne soutient rien.
+                            claim=c[:500],
+                            passages=f"Question: {prediction['question']}\n"
+                                     f"Answer: {(prediction['answer'] or '')[:3000]}",
                         )
                         for c in gold_claims
                     ],
@@ -243,7 +263,9 @@ class NativeClaims:
 
         # Le verdict d'attribution, formule en clair : c'est la sortie que le
         # lecteur doit retenir, pas les trois chiffres separes.
-        if mean_precision is not None and mean_recall is not None:
+        # Pas de verdict sur une poignee de notes : une seule reponse notee sur
+        # 80 suffisait a accuser une recherche parfaite.
+        if min(len(precisions), len(recalls)) >= max(MIN_FOR_VERDICT, len(usable) / 2):
             if mean_precision >= 0.7 and mean_recall < 0.5:
                 verdict = (
                     "le generateur est fidele mais incomplet : les passages remontes "
@@ -269,12 +291,13 @@ class NativeClaims:
 
         out.append(
             Score(
-                "coverage", len(usable) / len(ctx.predictions), None,
+                "coverage", len(precisions) / len(usable), None,
                 {
+                    "n_scored": len(precisions),
                     "n_usable": len(usable),
                     "n_total": len(ctx.predictions),
                     "n_unparsed": n_unparsed,
-                    "note": "les reponses vides, en erreur ou abstenues sont ecartees",
+                    "note": "part des reponses soumises au juge qui ont recu une note",
                 },
             )
         )
