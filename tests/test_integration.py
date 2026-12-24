@@ -299,3 +299,37 @@ def test_modele_absent_signale_avant_la_campagne(cli, cfg):
     absent = PipelineConfig(name="t", models={"generator": "llama3.2:3b"})
     with pytest.raises(ValueError, match="non servi.*llama3.2:3b.*chat, embed"):
         campagne(cfg, absent)
+
+
+def test_parcours_complet_sur_ses_propres_donnees(cli, cfg):
+    """La page BRANCHER-SES-DONNEES, commande par commande, sur l'exemple livre."""
+    from ragbench.rag.retrieve import _lexical
+
+    from ragbench.cli import app
+
+    racine = Path(__file__).parents[1]
+    jeu = ("--dataset", "mes-donnees")
+    charger = ["dataset", "load", "mes-donnees", "--raw-dir", str(racine / "exemples/mes-donnees")]
+    trop = CliRunner().invoke(app, [*charger, "--sample", "200", "--test", "200"])
+    assert "--sample 30 --test 30" in str(trop.exception)
+    cli(*charger)
+    cli("run", racine / "configs/mes-essais.yml", "--matrix", *jeu)
+    with db.connect(cfg) as conn:
+        depart, sabote, jumeau = (r["id"] for r in conn.execute(
+            "SELECT r.id FROM runs r JOIN datasets d ON d.id = r.dataset_id "
+            "WHERE d.name = 'mes-donnees' ORDER BY r.id").fetchall())
+        # Le dictionnaire francais ramene « sauvegarde » a « sauvegardés ».
+        index = conn.execute("SELECT index_id FROM runs WHERE id = %s", (depart,)).fetchone()
+        assert _lexical(conn, index["index_id"], "sauvegarde", 5, "french")
+    for run in (depart, sabote, jumeau):
+        cli("eval", "run", run)
+    assert "B moins bon" in cli("compare", depart, sabote,
+                                "--metric", "native.nuggets/nugget_recall")
+    sortie = cli("compare", depart, jumeau)
+    assert "meilleur" not in sortie and "moins bon" not in sortie
+    # Sans juge, `calibrate` presentait recall@5 ou mrr comme des juges « faibles ».
+    assert "aucun juge a calibrer" in cli("calibrate", depart)
+    cli("eval", "run", depart, "-e", "native.nuggets", "-o", "nugget_mode=judge",
+        "-o", "judge=chat")
+    sortie = cli("calibrate", depart)
+    assert "native.nuggets@chat" in sortie and "native.ir" not in sortie

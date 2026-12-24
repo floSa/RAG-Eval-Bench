@@ -185,7 +185,10 @@ def dataset_load(
     console.print(f"[bold]{loaded.name}[/] — {loaded.description}")
     console.print(f"  {summary['documents']} documents, {summary['questions']} questions")
     console.print(f"  types : {summary['types']}")
-    console.print(f"  sans reponse dans le corpus : {summary['unanswerable']}")
+    if loaded.metadata.get("has_gold_evidence", True):
+        console.print(f"  sans reponse dans le corpus : {summary['unanswerable']}")
+    else:
+        console.print("  [yellow]documents attendus non renseignes : recherche non evaluee[/]")
     if loaded.metadata.get("orphan_evidence"):
         console.print(
             f"  [yellow]{loaded.metadata['orphan_evidence']} evidence(s) hors corpus, ignorees[/]"
@@ -194,7 +197,7 @@ def dataset_load(
     if problems := loaded.problems():
         for problem in problems:
             console.print(f"  [red]{escape(problem)}[/]")
-        console.print("[red]rien n'a ete charge : corriger la source d'abord[/]")
+        console.print("[red]Rien n'a ete charge : corriger la source d'abord[/]")
         raise typer.Exit(1)
 
     questions = loaded.questions
@@ -809,10 +812,11 @@ def calibrate_cmd(
     human = reference == "human"
     results = runner.calibrate(run_id, reference=runner.HUMAN if human else (evaluator, metric))
 
-    if not results:
+    if not human and not any(runner.is_judge(r.evaluator) for r in results):
         console.print(
-            "[yellow]aucun juge a calibrer — lancer d'abord des evaluateurs "
-            "a base de juge (ragas, deepeval, native.claims)[/]"
+            "[yellow]aucun juge a calibrer : les notes de ce run sont calculees, pas jugees. "
+            f"Pour essayer un juge : `ragbench eval run {run_id} -e native.claims "
+            "-o judge=<modele> -o max_samples=100`[/]"
         )
         return
 
