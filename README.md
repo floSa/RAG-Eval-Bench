@@ -325,7 +325,7 @@ plancher. Ces planchers datent des anciens modèles : à relever après une nouv
 `psycopg` est sous **LGPL-3.0**, une licence copyleft faible : sans conséquence pour un
 usage interne, à prendre en compte en cas de redistribution du logiciel.
 
-Aucun fichier `LICENSE` n'est présent à la racine du dépôt à ce jour.
+Texte complet : [LICENSE](LICENSE).
 
 ---
 
