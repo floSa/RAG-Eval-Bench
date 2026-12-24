@@ -11,9 +11,9 @@ une mesure en opinion, sans prévenir.**
 > est très large : ils montrent qu'un juge est mauvais, ils ne classent pas les juges entre
 > eux. Ils ont aussi été mesurés quand une panne ou une réponse illisible comptait 0, et
 > contre un `contains` parfois trop généreux ([METHODOLOGIE](METHODOLOGIE.md#note-du-24122026--ce-que-valent-ces-chiffres)).
-> Aucun n'a été recalculé, et le juge actuel (`chat`) n'a pas de κ publié. `calibrate`
-> affiche désormais l'intervalle du κ. Pour éprouver un juge en deux minutes :
-> `uv run python scripts/epreuve_du_juge.py --juge <modèle>`.
+> Enfin, `native.claims` ne montrait pas la question au juge : une réponse courte
+> (« Google ») n'y affirmait rien et restait sans note. L'échec de `qwen3.5:4b` (aucun
+> jugement sur 60) vient peut-être de là plutôt que du modèle. Rien n'a été recalculé.
 
 Vocabulaire dans le [GLOSSAIRE.md](GLOSSAIRE.md). Les métriques et la statistique sont
 dans [METHODOLOGIE.md](METHODOLOGIE.md).
@@ -30,6 +30,29 @@ dans [METHODOLOGIE.md](METHODOLOGIE.md).
 | Aucun juge local **n'atteint le seuil** d'utilisabilité | meilleur κ 0.458, seuil publié 0,6 |
 | La tâche est pourtant **jugeable** | κ +0.958 par un très grand modèle |
 | La référence déterministe a **elle aussi** un plafond | `contains` compte faux une réponse abrégée correcte |
+
+---
+
+## Mesure du 24/12/2026 : le juge actuel
+
+`scripts/epreuve_du_juge.py` donne au juge 72 réponses écrites à la main sur 12 passages
+inventés, dont la bonne note est connue. Résultat pour `chat` (Qwen3.5-4B, Q4_K_M,
+llama.cpp), trois passes :
+
+| Réponse | Fidélité (attendu) | Rappel (attendu) |
+|---|---|---|
+| Juste | 1.00 (1) | 1.00 (1) |
+| Partielle | 1.00 (1) | 0.50 (0.5) |
+| Fausse | 0.04 (0) | 0.04 (0) |
+| Un fait exact, un inventé | 0.50 (0.5) | 0.50 (0.5) |
+| Courte et juste | 1.00 (1) | 1.00 (1) |
+| Courte et fausse | 0.08 (0) | 0.08 (0) |
+
+- **140 notes exactes sur 144**, et une seule change d'une passe à l'autre.
+- Ses quatre erreurs vont dans le même sens : il **accepte** un fait faux.
+- **Limite** : les passages sont courts et les erreurs franches. L'épreuve montre que
+  l'instrument marche ; elle ne dit rien de textes longs et ambigus. Pour cela, il faut les
+  notes d'une personne sur ses propres données.
 
 ---
 

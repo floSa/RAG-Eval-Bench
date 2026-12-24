@@ -1,11 +1,13 @@
 """Mettre un juge a l'epreuve sur des reponses dont on connait la note.
 
-Douze passages inventes, quatre reponses ecrites a la main pour chacun :
+Douze passages inventes, six reponses ecrites a la main pour chacun :
 
   juste      reprend les deux faits                     fidelite 1,0  rappel 1,0
   partielle  n'en donne qu'un                           fidelite 1,0  rappel 0,5
   fausse     change une ville, un nombre, un sens       fidelite 0,0  rappel 0,0
   melangee   un fait exact, un fait invente             fidelite 0,5  rappel 0,5
+  courte     le nom ou le nombre seul, juste            fidelite 1,0  rappel 1,0
+  courte ko  le nom ou le nombre seul, faux             fidelite 0,0  rappel 0,0
 
 A lancer avant de croire `native.claims`, et a chaque changement de juge. Ne
 touche pas a la base.
@@ -25,7 +27,7 @@ from ragbench.evaluators.native_claims import NativeClaims
 from ragbench.llm import LLMClient
 
 ATTENDU = {"juste": (1.0, 1.0), "partielle": (1.0, 0.5), "fausse": (0.0, 0.0),
-           "melangee": (0.5, 0.5)}
+           "melangee": (0.5, 0.5), "courte": (1.0, 1.0), "courte ko": (0.0, 0.0)}
 
 # (fait 1, fait 2, fait 1 rendu faux, fait 2 rendu faux, invention)
 CAS = [
@@ -67,19 +69,42 @@ CAS = [
      "Doretrix refunded every customer."),
 ]
 
+# (question, reponse juste, reponse fausse), meme ordre que CAS
+COURTES = [
+    ("Where did Velanor open its headquarters?", "Oskarn", "Pellavik"),
+    ("In which year did the Morivex ferry sink?", "1987", "1978"),
+    ("Did Ilse Kervan approve the merger?", "Yes", "No"),
+    ("Who built the Drumoor bridge?", "Fintane Works", "Garroux Works"),
+    ("To whom did Taretrix sell its battery division?", "Lumundal", "Brennick"),
+    ("How many maps does the Halvenn museum exhibit?", "900", "90"),
+    ("Who won the regional election?", "Joran Ostrel", "Maud Dumarel"),
+    ("How many doses does the Quinoluma vaccine require?", "Two", "Three"),
+    ("What does the Sentara mine produce?", "Copper", "Gold"),
+    ("In which language did Maud Dumarel write the novel?", "French", "German"),
+    ("Does the Brisel tram line run all night?", "Yes", "No"),
+    ("Which heater did Doretrix recall?", "Model T4", "Model T9"),
+]
+
 
 def reponses() -> list[dict]:
     out = []
-    for f1, f2, faux1, faux2, invente in CAS:
-        for genre, texte in (
-            ("juste", f"{f1} {f2}"), ("partielle", f1),
-            ("fausse", f"{faux1} {faux2}"), ("melangee", f"{f1} {invente}"),
+    for (f1, f2, faux1, faux2, invente), (question, bonne, mauvaise) in zip(
+        CAS, COURTES, strict=True
+    ):
+        longue = "What does the report say?"
+        for genre, texte, demande, attendue in (
+            ("juste", f"{f1} {f2}", longue, f"{f1} {f2}"),
+            ("partielle", f1, longue, f"{f1} {f2}"),
+            ("fausse", f"{faux1} {faux2}", longue, f"{f1} {f2}"),
+            ("melangee", f"{f1} {invente}", longue, f"{f1} {f2}"),
+            ("courte", bonne, question, bonne),
+            ("courte ko", mauvaise, question, bonne),
         ):
             out.append({
-                "question_id": len(out), "question": f"question {len(out)}", "genre": genre,
+                "question_id": len(out), "question": demande, "genre": genre,
                 "contexts": [{"document_external_id": "d", "text": f"{f1} {f2} The report was "
                               "published by the Fictional Gazette on a Monday."}],
-                "answer": texte, "gold_answer": f"{f1} {f2}", "gold_evidence": [], "error": None,
+                "answer": texte, "gold_answer": attendue, "gold_evidence": [], "error": None,
             })
     return out
 

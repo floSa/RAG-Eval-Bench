@@ -77,8 +77,10 @@ Un juge préfère souvent les réponses longues, la première proposée, ou cell
 famille de modèles [3]. Avant de lui confier une décision :
 
 1. **L'éprouver sur des réponses écrites exprès** : `scripts/epreuve_du_juge.py` lui donne
-   48 réponses justes, partielles, fausses ou mélangées dont la note est connue. Un juge
-   qui met la même note à tout se voit immédiatement.
+   72 réponses justes, partielles, fausses, mélangées ou très courtes, dont la note est
+   connue. Un juge qui met la même note à tout se voit immédiatement.
+   Regarder aussi **combien** de réponses ont été notées : une moyenne parfaite sur
+   5 réponses parmi 80 ne vaut rien.
 2. **Le confronter à une personne sur son propre domaine** : noter une centaine de réponses
    dans l'onglet *Annotation*, puis `ragbench calibrate <run> --reference human`.
 3. **Lire l'intervalle du κ, pas le κ.** Sur 30 réponses, un κ de 0,6 peut valoir 0,3 ou
