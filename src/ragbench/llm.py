@@ -112,6 +112,21 @@ class LLMClient:
         # alias : le modele derriere peut changer sans que la config bouge.
         self.served: dict[str, set[str]] = {}
 
+    async def require(self, *models: str) -> None:
+        """Echoue tout de suite si un modele demande n'est pas servi.
+
+        Sans cela, chaque question echoue une par une et l'on obtient, au bout
+        de la campagne, un run sans aucune mesure.
+        """
+        served = {m.id for m in (await self._client.models.list()).data}
+        # Ollama liste « nom:latest » pour un modele demande sans etiquette.
+        missing = sorted(m for m in set(models) if not {m, f"{m}:latest"} & served)
+        if missing:
+            raise ValueError(
+                f"modele(s) non servi(s) par {self.cfg.llm_base_url} : {', '.join(missing)} "
+                f"(disponibles : {', '.join(sorted(served))})"
+            )
+
     # -- generation --------------------------------------------------------
 
     async def complete(

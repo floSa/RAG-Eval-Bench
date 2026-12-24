@@ -39,6 +39,12 @@ from ..settings import settings as default_settings
 from .simulated_user import load_document_meta, simulated_user
 
 
+# Au-dela, les questions restantes ne sont plus un echantillon du jeu : une
+# panne ne tombe pas au hasard (elle coupe la fin de la campagne, ou les
+# questions longues). Le run est « failed » et sort des classements.
+MAX_FAILURE_RATE = 0.05
+
+
 @dataclass
 class CampaignReport:
     run_id: int
@@ -97,6 +103,7 @@ async def run_campaign(
     started = time.perf_counter()
 
     async with LLMClient(settings) as llm:
+        await llm.require(*cfg.models_needed())
         # --- preparation (connexion unique, sequentiel) ------------------
         with db.connect(settings) as conn:
             dataset = db.get_dataset(conn, dataset_name)
@@ -222,9 +229,7 @@ async def run_campaign(
         with db.connect(settings) as conn:
             db.finish_run(
                 conn, run_id,
-                # Tout en echec : ce run ne mesure rien, il ne doit entrer ni
-                # dans le classement ni dans les comparaisons par defaut.
-                status="failed" if questions and failed == len(questions) else "completed",
+                status="failed" if failed > MAX_FAILURE_RATE * len(questions) else "completed",
                 n_questions=len(questions),
                 n_failed=failed,
                 usage=llm.usage.as_dict(),

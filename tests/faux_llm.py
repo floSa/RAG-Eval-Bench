@@ -62,6 +62,7 @@ class FauxLLM(ThreadingHTTPServer):
     def __init__(self, port: int = 0) -> None:
         super().__init__(("127.0.0.1", port), _Handler)
         self.en_panne: bool | int = False
+        self.panne_apres: int | None = None
         self.bruit = 0
         self.appels = 0
         self.modele_servi = "faux-1"
@@ -91,12 +92,16 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self._rendre({"object": "list", "data": [
-            {"id": m, "object": "model", "created": 0, "owned_by": "faux"} for m in ("chat", "embed")
+            {"id": m, "object": "model", "created": 0, "owned_by": "faux"}
+            for m in ("chat", "embed")
         ]})
 
     def do_POST(self):
         corps = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.appels += 1
+        if self.server.panne_apres is not None:
+            self.server.panne_apres -= 1
+            self.server.en_panne = self.server.panne_apres < 0
         if self.server.en_panne:
             code = 503 if self.server.en_panne is True else self.server.en_panne
             return self._rendre({"error": {"message": "service arrete"}}, code)

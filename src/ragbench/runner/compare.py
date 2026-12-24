@@ -109,7 +109,12 @@ def summarize(run_id: int, *, settings: Settings | None = None) -> RunSummary:
             status=run["status"],
             n_questions=run["n_questions"],
             n_failed=run["n_failed"],
-            warnings=run["warnings"] or [],
+            warnings=[
+                *(run["warnings"] or []),
+                *([f"campagne en echec ({run['n_failed']}/{run['n_questions']} questions en "
+                   "panne) : ces scores ne decrivent pas le jeu, relancer la campagne"]
+                  if run["status"] == "failed" else []),
+            ],
             usage=run["usage"] or {},
         )
 

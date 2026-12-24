@@ -236,6 +236,15 @@ class PipelineConfig(_Frozen):
         canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(canonical.encode()).hexdigest()[:12]
 
+    def models_needed(self) -> set[str]:
+        """Modeles appeles pendant une campagne (la notation a les siens)."""
+        needed = {self.models.generator}
+        if self.generation.prompt_template != "closed_book" and self.retrieval.mode != "lexical":
+            needed.add(self.models.embedder)
+        if self.retrieval.rerank == "llm" or self.retrieval.clarify:
+            needed.add(self.models.judge)
+        return needed
+
     def warnings(self) -> list[str]:
         """Problemes methodologiques detectables statiquement.
 

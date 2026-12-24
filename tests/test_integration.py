@@ -205,6 +205,18 @@ def test_service_en_panne_run_marque_en_echec(runs, cfg, llm):
     assert runner.summarize(rapport.run_id, settings=cfg).status == "failed"
 
 
+def test_panne_en_cours_de_route(cli, runs, cfg, llm):
+    """Vu en vrai : serveur tue au tiers, run « completed », justesse 100 %."""
+    llm.panne_apres = 4
+    try:
+        rapport = campagne(cfg, config("coupee", mode="lexical"), limit=12)
+    finally:
+        llm.panne_apres, llm.en_panne = None, False
+    assert rapport.n_failed == 8
+    sortie = cli("show", rapport.run_id)
+    assert "8/12 questions en panne" in sortie
+
+
 def test_ex_aequo_ranges_toujours_dans_le_meme_ordre(runs, cfg):
     """« headquarters » donne le meme score lexical a 40 passages."""
     from ragbench.rag.retrieve import _lexical
@@ -237,3 +249,10 @@ def test_modele_change_derriere_l_alias(runs, cfg, llm):
         llm.modele_servi = "faux-1"
     alertes = runner.comparability_warnings(runs["k5"], autre, settings=cfg)
     assert any("faux-1 puis faux-2" in a for a in alertes)
+
+
+def test_modele_absent_signale_avant_la_campagne(cli, cfg):
+    """configs/recommended.yml demandait un juge que le service ne sert pas."""
+    absent = PipelineConfig(name="t", models={"generator": "llama3.2:3b"})
+    with pytest.raises(ValueError, match="non servi.*llama3.2:3b.*chat, embed"):
+        campagne(cfg, absent)

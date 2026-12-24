@@ -110,6 +110,8 @@ async def evaluate_run(
                 )
                 continue
 
+            if "judge" in evaluator.requires or ctx.options.get("nugget_mode") == "judge":
+                await llm.require(cfg.models.judge)
             scores = await evaluator.evaluate(ctx)
 
             # Quand un juge est impose, il entre dans le NOM de l'evaluateur
