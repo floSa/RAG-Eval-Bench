@@ -125,6 +125,16 @@ CREATE TABLE IF NOT EXISTS runs (
     finished_at  TIMESTAMPTZ
 );
 
+-- Colonnes ajoutees apres coup : ADD COLUMN IF NOT EXISTS laisse les bases
+-- existantes intactes et les met a niveau au prochain `ragbench db init`.
+--
+-- corpus_hash : empreinte des documents au moment de l'indexation. Sans elle,
+-- un corpus modifie etait evalue sur ses anciens passages, sans un mot.
+ALTER TABLE corpus_indexes ADD COLUMN IF NOT EXISTS corpus_hash TEXT;
+-- provenance : ce qui change un resultat sans figurer dans la configuration
+-- (corpus, questions, version des prompts, modele reellement servi).
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS provenance JSONB NOT NULL DEFAULT '{}'::jsonb;
+
 CREATE INDEX IF NOT EXISTS runs_config_idx ON runs (config_hash, started_at DESC);
 
 CREATE TABLE IF NOT EXISTS predictions (
@@ -181,27 +191,5 @@ CREATE TABLE IF NOT EXISTS annotations (
     UNIQUE (run_id, question_id, metric, annotator)
 );
 
--- --------------------------------------------------------------------
--- Vue de commodite : le tableau de bord lit ca, pas les tables brutes.
--- --------------------------------------------------------------------
-
-CREATE OR REPLACE VIEW run_summary AS
-SELECT
-    r.id            AS run_id,
-    r.label,
-    r.status,
-    c.name          AS config_name,
-    r.config_hash,
-    d.name          AS dataset,
-    s.evaluator,
-    s.metric,
-    avg(s.value)    AS mean_value,
-    stddev_samp(s.value) AS sd_value,
-    count(s.value)  AS n,
-    r.started_at
-FROM runs r
-JOIN configs  c ON c.hash = r.config_hash
-JOIN datasets d ON d.id = r.dataset_id
-LEFT JOIN scores s ON s.run_id = r.id AND s.question_id IS NOT NULL
-GROUP BY r.id, r.label, r.status, c.name, r.config_hash, d.name,
-         s.evaluator, s.metric, r.started_at;
+-- Vue d'une version anterieure, lue par personne.
+DROP VIEW IF EXISTS run_summary;

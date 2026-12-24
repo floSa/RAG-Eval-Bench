@@ -190,6 +190,7 @@ def dataset_load(
             q["split"] = "eval" if q["external_id"] in kept_ids else "pool"
         console.print(f"  [cyan]echantillon eval : {len(kept)} questions (seed={seed})[/]")
 
+    db.migrate()
     with db.connect() as conn:
         dataset_id = db.upsert_dataset(
             conn,
@@ -200,7 +201,17 @@ def dataset_load(
         )
         db.upsert_documents(conn, dataset_id, loaded.documents)
         db.upsert_questions(conn, dataset_id, questions)
+        gone_docs, gone_questions = db.prune_dataset(
+            conn, dataset_id,
+            documents=[d["external_id"] for d in loaded.documents],
+            questions=[q["external_id"] for q in questions],
+        )
         conn.commit()
+    if gone_docs or gone_questions:
+        console.print(
+            f"  [yellow]absents de la source : {gone_docs} document(s) retire(s), "
+            f"{gone_questions} question(s) mise(s) de cote[/]"
+        )
     console.print("[green]charge[/]")
 
 
@@ -218,7 +229,8 @@ def index_build(
     """Construit l'index de corpus d'une config (chunking + embeddings)."""
     from .rag.ingest import ensure_index
 
-    cfg = PipelineConfig.from_yaml(config)
+    cfg = load_config_spec(config)
+    db.migrate()
 
     async def _build(llm: LLMClient, conn) -> object:
         row = db.get_dataset(conn, dataset)
@@ -273,6 +285,8 @@ def run_cmd(
     configs = (
         PipelineConfig.matrix_from_yaml(config) if matrix else [load_config_spec(config)]
     )
+
+    db.migrate()
 
     async def _run() -> None:
         for cfg in configs:
@@ -345,6 +359,7 @@ def diagnose_recall_curve(
     """
     from .runner.diagnose import recall_curve
 
+    db.migrate()
     cfg = load_config_spec(config)
     try:
         k_values = [int(k) for k in ks.split(",") if k.strip()]
@@ -426,6 +441,7 @@ def diagnose_compare(
     """
     from .runner.diagnose import compare_curves, recall_curve
 
+    db.migrate()
     try:
         k_values = [int(k) for k in ks.split(",") if k.strip()]
     except ValueError as exc:

@@ -32,6 +32,7 @@ from .. import db
 from ..config import PipelineConfig
 from ..llm import LLMClient
 from ..rag import pipeline
+from ..rag.generate import PROMPT_VERSION
 from ..rag.ingest import ensure_index
 from ..settings import Settings
 from ..settings import settings as default_settings
@@ -109,6 +110,10 @@ async def run_campaign(
                 conn, llm, cfg, dataset_id=dataset_id, progress=on_index_progress
             )
 
+            questions = load_questions(conn, dataset_id, split=split, limit=limit)
+            if not questions:
+                raise ValueError(f"aucune question dans le split '{split}' de {dataset_name}")
+
             db.upsert_config(
                 conn,
                 hash_=cfg.hash(),
@@ -125,8 +130,12 @@ async def run_campaign(
                 label=label or cfg.name,
                 git_sha=git_sha(),
                 warnings=warnings,
+                provenance={
+                    "corpus_hash": db.corpus_hash(conn, dataset_id),
+                    "split": split,
+                    "prompt_version": PROMPT_VERSION,
+                },
             )
-            questions = load_questions(conn, dataset_id, split=split, limit=limit)
             meta = (
                 load_document_meta(
                     conn,
@@ -213,10 +222,13 @@ async def run_campaign(
         with db.connect(settings) as conn:
             db.finish_run(
                 conn, run_id,
-                status="completed",
+                # Tout en echec : ce run ne mesure rien, il ne doit entrer ni
+                # dans le classement ni dans les comparaisons par defaut.
+                status="failed" if questions and failed == len(questions) else "completed",
                 n_questions=len(questions),
                 n_failed=failed,
                 usage=llm.usage.as_dict(),
+                models_served={k: sorted(v) for k, v in llm.served.items()},
             )
             conn.commit()
 

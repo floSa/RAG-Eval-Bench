@@ -109,6 +109,9 @@ class LLMClient:
         )
         self._sem = asyncio.Semaphore(self.cfg.llm_concurrency)
         self.usage = Usage()
+        # Alias demande -> modeles annonces par le serveur. « chat » est un
+        # alias : le modele derriere peut changer sans que la config bouge.
+        self.served: dict[str, set[str]] = {}
 
     # -- generation --------------------------------------------------------
 
@@ -147,6 +150,7 @@ class LLMClient:
             )
             elapsed = int((time.perf_counter() - started) * 1000)
             usage = resp.usage
+            self.served.setdefault(model, set()).add(resp.model or "?")
             msg = resp.choices[0].message
             return Completion(
                 text=(msg.content or "").strip(),
@@ -192,6 +196,7 @@ class LLMClient:
             resp = await self._client.embeddings.create(model=model, input=batch)
             # L'ordre de sortie n'est pas garanti par la spec : on retrie sur
             # l'index plutot que de faire confiance a la position.
+            self.served.setdefault(model, set()).add(resp.model or "?")
             ordered = sorted(resp.data, key=lambda d: d.index)
             return [d.embedding for d in ordered]
 

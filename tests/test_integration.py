@@ -11,6 +11,7 @@ session, elle ne doit jamais etre deduite d'un .env.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 from pathlib import Path
 
@@ -156,3 +157,62 @@ def test_le_tableau_de_bord_ne_prend_pas_la_reference_pour_un_humain(runs, cfg):
               for c in runner.calibrate(run_id, reference=runner.HUMAN, settings=cfg)}
     assert accord["native.answer/contains"].n == 10
     assert accord["native.answer/contains"].raw_agreement == pytest.approx(0.7)
+
+
+def test_corpus_modifie_index_refuse_puis_reconstruit(cli, cfg, llm, tmp_path):
+    """Apres un rechargement, l'index gardait les anciens passages : la
+    campagne evaluait un corpus qui n'existait plus."""
+    from corpus_fictif import corpus
+
+    pipeline = config("perime", top_k=3)
+    campagne(cfg, pipeline, limit=1)
+    docs, questions = corpus()
+    docs[0]["body"] = "Velanor moved to Nowhere."
+    (tmp_path / "corpus.json").write_text(json.dumps(docs[:-1]))
+    (tmp_path / "MultiHopRAG.json").write_text(json.dumps(questions[:-1]))
+    fichier = tmp_path / "c.yml"
+    fichier.write_text("name: perime\nretrieval: {mode: hybrid, top_k: 3}\n")
+    try:
+        sortie = cli("dataset", "load", JEU, "--raw-dir", tmp_path)
+        assert "1 document(s) retire(s)" in sortie and "1 question(s) mise(s) de cote" in sortie
+        with pytest.raises(ValueError, match="ont change"):
+            campagne(cfg, pipeline, limit=1)
+
+        # Une reconstruction interrompue ne doit pas passer pour un index complet.
+        llm.en_panne = True
+        cli("index", fichier, "--dataset", JEU, "--force", code=1)
+        llm.en_panne = False
+        assert campagne(cfg, pipeline, limit=1).n_failed == 0
+        with db.connect(cfg) as conn:
+            n = conn.execute("SELECT count(DISTINCT document_id) AS n FROM chunks").fetchone()["n"]
+            assert n == 79
+            assert conn.execute(
+                "SELECT count(*) AS n FROM chunks WHERE text LIKE '%%Nowhere%%'"
+            ).fetchone()["n"] == 1
+    finally:
+        llm.en_panne = False
+        cli("dataset", "load", JEU, "--raw-dir", cli.brut)
+        cli("index", fichier, "--dataset", JEU, "--force")
+
+
+def test_service_en_panne_run_marque_en_echec(runs, cfg, llm):
+    llm.en_panne = True
+    try:
+        rapport = campagne(cfg, config("panne", mode="lexical"), limit=5)
+    finally:
+        llm.en_panne = False
+    assert rapport.n_failed == 5
+    assert runner.summarize(rapport.run_id, settings=cfg).status == "failed"
+
+
+def test_ex_aequo_ranges_toujours_dans_le_meme_ordre(runs, cfg):
+    """« headquarters » donne le meme score lexical a 40 passages."""
+    from ragbench.rag.retrieve import _lexical
+
+    with db.connect(cfg) as conn:
+        index = conn.execute("SELECT min(id) AS i FROM corpus_indexes").fetchone()["i"]
+        # Une ligne reecrite change de place sur le disque : sans departage,
+        # c'est cet emplacement qui decidait du classement.
+        conn.execute("UPDATE chunks SET ordinal = ordinal WHERE id % 3 = 0")
+        ids = [c.chunk_id for c in _lexical(conn, index, "headquarters", 10)]
+    assert len(ids) == 10 and ids == sorted(ids)
