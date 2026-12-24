@@ -50,6 +50,10 @@ llama.cpp), trois passes :
 
 - **140 notes exactes sur 144**, et une seule change d'une passe à l'autre.
 - Ses quatre erreurs vont dans le même sens : il **accepte** un fait faux.
+- Sur de vrais runs, il se trompe aussi dans l'autre sens. Deux runs du corpus fictif, où
+  toutes les réponses notées étaient justes, ont reçu 0.92 (72 réponses) et 0.86
+  (36 réponses) de fidélité au lieu de 1. **Compter environ 10 points d'erreur** : un écart
+  plus petit entre deux réglages ne veut rien dire avec ce juge.
 - **Limite** : les passages sont courts et les erreurs franches. L'épreuve montre que
   l'instrument marche ; elle ne dit rien de textes longs et ambigus. Pour cela, il faut les
   notes d'une personne sur ses propres données.
