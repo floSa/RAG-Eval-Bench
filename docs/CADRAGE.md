@@ -11,8 +11,8 @@ calibré les mesure. Pour chaque technique, le banc dit **ce qu'elle rapporte, c
 coûte, et sur quels documents**.
 
 Question type : « sur mes documents, le reranking vaut-il le coup ? ». Réponse type :
-« sur le corpus de référence, non : −0.001, p = 0.96, pour 5× le coût. Sur vos contrats,
-tendance à +0.08 sur les questions à documents proches, à confirmer. »
+« sur vos contrats, pas de gain démontré, pour cinq fois le coût ; à remesurer avec plus de
+questions à documents proches. »
 
 ### Deux modes
 
@@ -124,9 +124,8 @@ des résultats.
 
   **Partiellement infirmée pour les réponses** (pas pour les evidences). Un audit manuel
   de 53 réponses a montré que `contains` compte faux une réponse correcte donnée sous
-  forme abrégée — `Bankman-Fried` pour un gold `Sam Bankman-Fried`. Les valeurs de
-  `contains` sont donc des **bornes basses** : 0.340 mesuré contre 0.358 réel sur cet
-  échantillon. Les comparaisons appariées restent valides, le biais s'annulant dans
+  forme abrégée — `Bankman-Fried` pour un gold `Sam Bankman-Fried`. `contains`
+  sous-estime donc un peu la justesse. Les comparaisons appariées restent valides, le biais s'annulant dans
   l'écart. Détail dans [JUGES.md](JUGES.md#4-la-référence-a-elle-aussi-un-plafond).
 
 - **Un échantillon de 200 questions suffit pour départager deux configurations.**
@@ -208,44 +207,10 @@ Tableau complet dans le [README](../README.md#licences--composants).
   campagne consomme des milliers d'appels et qu'un second Ollama à côté du central
   saturerait les 16 Go de VRAM, faussant toute mesure de latence.
 
-- **Le juge par défaut reste `llama3.2:3b`** malgré son âge, **parce que** c'est le seul
-  des quatre candidats testés dont l'accord avec la vérité terrain dépasse le hasard.
-  Trois modèles nettement plus récents ont été mesurés sur les mêmes 60 réponses du
-  run 24 :
-
-  | Juge | Publié | κ `claim_precision` | κ `claim_recall` | Trop généreux | Trop sévère | n |
-  |---|---|---|---|---|---|---|
-  | `llama3.2:3b` | ~1 an | +0.048 | **+0.458** | 0.200 | 0.229 | 48–50 |
-  | `granite4.1:3b` | 2 mois | +0.191 | indéfini | 0.250 | **0.000** | 24 |
-  | `nemotron-3-nano:4b` | 4 mois | **+0.000** | indéfini | 0.318 | **0.000** | 22 |
-  | `qwen3.5:4b` | 4 mois | — | — | — | — | **0** |
-
-  Lecture : une colonne « trop sévère » à 0.000 avec un `claim_recall` constant à 1.0
-  signe un juge qui valide sans contester — κ indéfini parce que sa sortie ne varie pas.
-  `nemotron-3-nano:4b` est donné état de l'art en suivi d'instructions (IFEval, IFBench)
-  par NVIDIA ; cette compétence ne se transfère pas au jugement critique. `qwen3.5:4b`
-  n'a produit aucun jugement exploitable. `llama3.2:3b` produit en outre deux fois plus
-  de jugements exploitables (48 contre 22).
-
-  *Limite* : n = 22 à 50, ces κ sont bruités. L'échec de `qwen3.5:4b` et le κ nul de
-  `nemotron-3-nano:4b` sont nets ; l'écart entre `granite4.1:3b` et `llama3.2:3b` ne
-  l'est pas. Reproductible via `ragbench eval run 24 -e native.claims -o judge=<modele>`
-  puis `ragbench calibrate 24`.
-
-  **Ce que ça invalide** : l'hypothèse — intuitive et fausse — qu'un modèle plus récent
-  fait un meilleur juge. La date de publication n'a aucun pouvoir prédictif ici.
-
-  **Ce que ça ne dit pas** : qu'un juge sévère aurait raison. Contester systématiquement
-  est aussi dégénéré que valider systématiquement, et le κ le sanctionne pareil — un
-  juge aléatoire obtient κ ≈ 0 quel que soit son penchant. Le +0.458 de `llama3.2:3b`
-  affirme seulement que son accord avec la vérité terrain dépasse le hasard : « mieux
-  que rien », pas « fiable ». Il reste sous le repère de 0,6.
-
-  **Le plafond n'est pas la tâche, c'est la taille.** Les mêmes 53 réponses jugées par
-  un grand modèle externe (Claude Opus 5) donnent **κ = +0.958**. Les questions étaient donc jugeables ;
-  ce sont les petits modèles qui ne les jugent pas. L'écart 0.958 / 0.458 chiffre le prix
-  de la contrainte on-premise sur ce poste précis. Ça ne fait pas d'un juge externe une
-  option : il viole la contrainte, et sert d'étalon mesuré une fois sur corpus public.
+- **Aucun juge n'est recommandé d'office** : chacun se calibre sur vos données
+  ([JUGES.md](JUGES.md#2-éprouver-puis-calibrer-un-juge)). **Parce que**, sur le corpus
+  public, des modèles plus récents jugeaient moins bien qu'un ancien. Mesures : `CADRAGE.md`
+  et `JUGES.md` de la branche `main`.
 
 ### À trancher
 

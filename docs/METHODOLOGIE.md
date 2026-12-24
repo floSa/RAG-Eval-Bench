@@ -178,5 +178,5 @@ Sections d'honnêteté, à lire avant d'extrapoler.
 - **La généralisation d'un corpus à l'autre.** Une conclusion vaut pour le corpus sur
   lequel elle a été mesurée. Un résultat obtenu sur un corpus ne se transpose pas : il se
   refait sur le sien.
-- **Le multilingue.** La recherche plein-texte est configurée en anglais
-  (réglage `chunking.language`, `english` ici).
+- **Le multilingue.** Un corpus a une seule langue (`chunking.language`). Des documents en
+  plusieurs langues mélangées rendent la recherche par mots moins bonne.
