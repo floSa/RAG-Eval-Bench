@@ -25,6 +25,7 @@ quels ; aucun n'a été recalculé. Pour les lire :
 | `contains` cherchait des caractères, pas des mots : « inconsistent » comptait juste pour « consistent », et une abstention en « No information… » pour « No » | Erreurs dans le sens **trop favorable**. `contains` n'était donc pas une borne basse sûre |
 | Une panne ou une réponse illisible d'un juge était notée 0 | Notes de juge trop basses, d'autant plus que le juge est petit |
 | Une réponse `decompose` coupée avant sa conclusion était notée sur sa liste de faits | Avantage possible au prompt `decompose`. À remesurer en premier |
+| `native.claims` ne montrait pas la question au juge | Les réponses courtes restaient sans note : moyennes calculées sur une petite part des réponses |
 | Passages de même score rangés au hasard par la base | Faible variation possible des métriques lexicales et hybrides |
 | Avec 177 questions répondables, seuls les écarts d'environ 10 points se voient 8 fois sur 10 | Les « non concluant » veulent dire « pas assez de questions », pas « aucun effet » |
 
