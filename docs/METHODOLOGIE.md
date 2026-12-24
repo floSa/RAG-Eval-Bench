@@ -13,6 +13,27 @@ stratifié de **200 questions**, générateur `gemma4:e4b`, embedder `nomic-embe
 
 ---
 
+## Note du 24/12/2026 : ce que valent ces chiffres
+
+Le banc a été audité et corrigé ce jour-là. Les résultats ci-dessous sont laissés tels
+quels ; aucun n'a été recalculé. Pour les lire :
+
+| Constat | Effet sur les résultats publiés |
+|---|---|
+| Les réglages ont été choisis et jugés sur les **mêmes 200 questions** | Le gain de `recommended` (« la justesse double ») est surestimé, sans qu'on sache de combien |
+| Les modèles ont changé (`chat`, `embed`) | Aucun run d'aujourd'hui ne se compare à ceux-ci |
+| `contains` cherchait des caractères, pas des mots : « inconsistent » comptait juste pour « consistent », et une abstention en « No information… » pour « No » | Erreurs dans le sens **trop favorable**. `contains` n'était donc pas une borne basse sûre |
+| Une panne ou une réponse illisible d'un juge était notée 0 | Notes de juge trop basses, d'autant plus que le juge est petit |
+| Une réponse `decompose` coupée avant sa conclusion était notée sur sa liste de faits | Avantage possible au prompt `decompose`. À remesurer en premier |
+| Passages de même score rangés au hasard par la base | Faible variation possible des métriques lexicales et hybrides |
+| Avec 177 questions répondables, seuls les écarts d'environ 10 points se voient 8 fois sur 10 | Les « non concluant » veulent dire « pas assez de questions », pas « aucun effet » |
+
+Ce qui reste solide : les écarts de recherche larges (hybride contre dense, Qwen3-Reranker),
+calculés sans juge et loin du seuil, **pour ces modèles et ce corpus**. Pour refaire
+l'ensemble proprement : `dataset load --sample 200 --test 200`, puis conclure sur `test`.
+
+---
+
 ## Les résultats en un coup d'œil
 
 Ce que le banc a établi, avec le test qui le soutient. Le détail suit.
@@ -84,14 +105,15 @@ Trois précautions de calcul valent d'être connues, parce qu'elles changent les
 
 ## 3. La discipline statistique
 
-Sur 200 questions, deux points d'écart sont du bruit. Trois outils, chacun pour une
+Sur 200 questions, deux points d'écart sont du bruit. Chaque outil répond à une
 question distincte, dans [stats.py](../src/ragbench/stats.py) :
 
 | Outil | Question | Méthode |
 |---|---|---|
 | `bootstrap_ci` | Quelle est la précision de cette mesure ? | Percentiles du bootstrap, 5 000 tirages |
 | `paired_bootstrap` | B est-il meilleur que A ? | Bootstrap sur la moyenne des **écarts** + test de permutation |
-| `mcnemar` | Idem, sur une métrique binaire | Test binomial exact bilatéral |
+| `holm` | Que reste-t-il après avoir testé vingt métriques ? | p corrigées par la méthode de Holm |
+| `required_n` | Combien de questions pour voir cet écart ? | Calcul de puissance sur données appariées |
 | `cohen_kappa` | Le juge dit-il la même chose que la référence ? | Accord corrigé du hasard |
 
 **L'appariement est le point central.** Deux configurations voient les *mêmes* questions.
@@ -104,16 +126,19 @@ différence systématique.
 bornés à [0, 1] et souvent bimodaux (0 ou 1 sur une métrique binaire) : un intervalle
 normal déborderait hors de [0, 1] et serait mal calibré.
 
-Deux garde-fous exposés par l'outil lui-même :
+Trois garde-fous de `ragbench compare` :
 
-- **La zone « limite ».** L'intervalle vient d'un bootstrap, la p-value d'un test de
-  permutation. Ces deux procédures peuvent diverger juste au seuil. Quand c'est le cas,
-  `ragbench compare` affiche **limite** et non **oui** — c'est précisément dans cette
-  zone qu'on tranche à tort avec assurance.
-- **Le compte de faux positifs.** Enchaîner 19 comparaisons à 5 % en produit environ une
-  fausse par hasard. Le nombre attendu est affiché sous chaque tableau, plutôt que
-  corrigé en silence : une correction de Bonferroni sur des métriques fortement
-  corrélées entre elles serait trop conservatrice.
+- **Cinq conclusions, pas deux.** Un écart peut être établi, négligeable, à la limite,
+  prouvé plus petit que la marge (« equivalents »), ou indécis. Leur sens et la décision à
+  prendre : [EVALUER-SANS-SE-TROMPER.md](EVALUER-SANS-SE-TROMPER.md#7-lire-la-conclusion).
+- **La correction pour tests multiples.** Quand toutes les métriques sont testées, les p
+  sont corrigées par Holm. `--metric` en désigne une seule, à choisir avant de regarder.
+- **Les avertissements.** Corpus, prompt, modèle servi ou juge différents entre les deux
+  runs, pannes : la commande le dit avant le tableau.
+
+Vérification par simulation (400 tirages, 20 à 200 questions) : deux réglages identiques
+sont déclarés différents dans 4,3 % des cas au plus, et l'intervalle à 95 % contient la
+vraie valeur dans 94 à 97 % des cas.
 
 ---
 
@@ -340,10 +365,10 @@ C'est le point le plus important et le moins intuitif de l'évaluation de RAG : 
 non calibré transforme une mesure en opinion, sans prévenir.** Le sujet a produit assez de
 résultats pour mériter son propre document — **[JUGES.md](JUGES.md)**.
 
-L'essentiel en six lignes :
+À retenir : aucun petit juge local mesuré ici n'atteint le seuil d'usage (κ 0,6), et
+`ragbench calibrate` est à lancer sur ses propres données avant de croire un juge.
 
-| Constat | Chiffre |
-|---|---|
+---|---|
 | Un juge LLM n'est **pas reproductible** | 1.000 puis 0.583 sur deux passes identiques |
 | Un petit juge **ne sait pas tout juger** | 2 métriques DeepEval sur 4 à couverture nulle |
 | Un modèle **plus récent** ne juge pas mieux | κ +0.000 (4 mois) contre +0.458 (1 an) |

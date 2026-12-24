@@ -33,11 +33,11 @@ pas.
 configuration recommandée du banc : elle vaut +0.098 de `recall@3` sur le corpus de démo.
 
 **Reranking** — Après avoir remonté 30 passages, demander à un modèle de les reclasser du
-plus au moins pertinent avant d'en garder 5. Sur ce corpus, **ça n'apporte rien** pour
-5 fois le coût.
+plus au moins pertinent avant d'en garder 5. L'effet dépend du modèle : nul ou négatif avec
+certains, net avec d'autres ([mesures](METHODOLOGIE.md#4-rerankers-configsexperimentsrerankyml)).
 
 **Générateur** — Le modèle qui rédige la réponse finale à partir des passages fournis.
-Ici `gemma4:e4b`.
+Ici `chat` (Qwen3.5-4B).
 
 **Juge** — Un **second** modèle, chargé de noter la réponse du premier quand il n'existe
 pas de corrigé à comparer. Il doit être d'une autre famille que le générateur, sinon il
@@ -79,8 +79,7 @@ principal facteur limitant du système, loin devant le choix du modèle.
 
 **`contains`** — La réponse de référence apparaît-elle dans la réponse produite ? Simple
 et mécanique — donc faillible : « Bankman-Fried » ne contient pas « Sam Bankman-Fried » et
-sera compté faux alors que c'est la même personne. Les valeurs publiées sont donc des
-**minimums**.
+sera compté faux alors que c'est la même personne.
 
 **`em`** (*exact match*) — La réponse est-elle **exactement** la réponse attendue, mot
 pour mot. Très strict.
@@ -129,9 +128,17 @@ la probabilité d'avoir raison.
 ses propres données des milliers de fois. Ne suppose rien sur la forme des données, ce
 qui compte ici parce que les scores sont souvent des 0 et des 1.
 
-**« Limite »** — Le verdict que rend `ragbench compare` quand l'intervalle de confiance et
-le test de permutation ne disent pas la même chose. C'est un aveu d'incertitude, pas un
-« oui » timide.
+**Marge** — L'écart jugé sans importance pratique, fixé avant de regarder (5 points par
+défaut).
+
+**« Equivalents »** et **« indecis »** — Deux conclusions de `ragbench compare` à ne pas
+confondre. *Equivalents* : on a prouvé que l'écart est plus petit que la marge. *Indecis* :
+pas assez de questions pour dire quoi que ce soit.
+
+**« A la limite »** — Les critères ne concordent pas. À refaire avec plus de questions.
+
+**Tests multiples, correction de Holm** — Tester vingt métriques à 5 % en fait ressortir
+une par hasard, en moyenne. La correction de Holm relève l'exigence en conséquence.
 
 **κ de Cohen** (kappa) — Le taux d'accord entre deux juges (ou entre un juge et la vérité
 terrain), **corrigé du hasard**. Indispensable : sur un jeu où 80 % des réponses sont

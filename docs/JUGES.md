@@ -7,6 +7,14 @@ Ce document rassemble tout ce que le banc a mesuré sur eux. C'est le sujet le p
 important et le moins intuitif de l'évaluation de RAG : **un juge non calibré transforme
 une mesure en opinion, sans prévenir.**
 
+> **Note du 24/12/2026.** Les κ ci-dessous portent sur 13 à 60 réponses. Leur intervalle
+> est très large : ils montrent qu'un juge est mauvais, ils ne classent pas les juges entre
+> eux. Ils ont aussi été mesurés quand une panne ou une réponse illisible comptait 0, et
+> contre un `contains` parfois trop généreux ([METHODOLOGIE](METHODOLOGIE.md#note-du-24122026--ce-que-valent-ces-chiffres)).
+> Aucun n'a été recalculé, et le juge actuel (`chat`) n'a pas de κ publié. `calibrate`
+> affiche désormais l'intervalle du κ. Pour éprouver un juge en deux minutes :
+> `uv run python scripts/epreuve_du_juge.py --juge <modèle>`.
+
 Vocabulaire dans le [GLOSSAIRE.md](GLOSSAIRE.md). Les métriques et la statistique sont
 dans [METHODOLOGIE.md](METHODOLOGIE.md).
 
@@ -88,13 +96,10 @@ que l'accord avec la vérité terrain dépasse ce que le hasard expliquerait. C'
 affirmation faible — « mieux que rien », pas « fiable » — et elle reste sous le repère de
 0,6 publié pour un juge utilisable.
 
-Ce résultat rejoint la littérature : les petits modèles ouverts manifestent un **biais de
-complaisance** — ils attribuent des scores élevés sans fonder leur jugement sur les
-preuves, avec des taux de sycophantie mesurés entre 6 et 22 %
-([Pacific AI](https://pacific.ai/detecting-and-evaluating-sycophancy-bias-an-analysis-of-llm-and-ai-solutions/),
-[arXiv 2510.12462](https://arxiv.org/pdf/2510.12462)). La même revue note que **peu de
-travaux évaluent les modèles ouverts de 3 à 4 milliards de paramètres comme juges** —
-cette mesure comble donc un angle mort documenté, elle ne le contredit pas.
+Les biais des juges sont documentés : préférence pour la première réponse, pour la plus
+longue, pour sa propre famille de modèles
+([Zheng et al., 2023](https://arxiv.org/abs/2306.05685)). Ces travaux portent surtout sur de
+grands modèles ; pour un petit modèle local, il faut mesurer soi-même.
 
 Aucun framework ne prescrit de juge. Ragas et DeepEval acceptent tous deux un modèle local
 sans en recommander aucun : DeepEval renvoie explicitement au choix de l'utilisateur
@@ -168,7 +173,7 @@ correcte donnée sous forme abrégée est comptée fausse. Sur un corpus saturé
 propres, ce n'est pas un cas limite.
 
 **Conséquence à retenir** : toutes les valeurs de `contains` publiées par le banc sont des
-**bornes basses** de la justesse réelle. Sur cet échantillon l'écart est d'un point
+**bornes basses** de la justesse réelle (inexact : voir la note en tête). Sur cet échantillon l'écart est d'un point
 (0.340 mesuré, 0.358 réel).
 
 **Ce que ça n'invalide pas** : les *comparaisons*. Le biais s'applique identiquement aux
@@ -246,16 +251,6 @@ divergent, insuffisant pour chiffrer un taux de fidélité. Rejouable :
 
 ## 7. Ce que la calibration ne remplace pas
 
-La référence porte sur la **justesse**. Elle valide correctement les métriques qui
-prétendent mesurer la justesse, mais reste un signal **faible pour la fidélité** : une
-réponse peut être fidèle et fausse, ou juste et mal soutenue. Pour valider un juge de
-fidélité, l'annotation humaine reste nécessaire — d'où l'onglet **Annotation** du tableau
-de bord, qui conserve sa raison d'être.
-
----
-
-## À retenir si vous branchez vos propres données
-
-`ragbench calibrate` **n'est pas optionnel**. Un juge qui obtient κ < 0,4 sur *votre*
-domaine ne doit pas servir à trancher, quelles que soient ses performances ailleurs.
-La marche à suivre est dans [BRANCHER-SES-DONNEES.md](BRANCHER-SES-DONNEES.md).
+La vérité terrain porte sur la **justesse**. Elle dit peu de chose de la **fidélité** : une
+réponse peut être fidèle et fausse. Pour valider un juge de fidélité, il faut les notes d'une
+personne : onglet **Annotation**, puis `ragbench calibrate <run> --reference human`.
