@@ -49,6 +49,34 @@ class LoadedDataset:
         }
 
 
+    def problems(self) -> list[str]:
+        """Defauts qui faussent les mesures sans provoquer d'erreur.
+
+        Le plus traitre : une faute de frappe dans un identifiant de document
+        attendu rend le recall de la question impossible a atteindre, pour
+        toutes les configurations.
+        """
+        out: list[str] = []
+        known = {d["external_id"] for d in self.documents}
+        ids = [q["external_id"] for q in self.questions]
+        texts = [q["question"] for q in self.questions]
+        if len(known) < len(self.documents):
+            out.append(f"{len(self.documents) - len(known)} identifiant(s) de document en double")
+        if len(set(ids)) < len(ids):
+            out.append(f"{len(ids) - len(set(ids))} identifiant(s) de question en double")
+        if len(set(texts)) < len(texts):
+            out.append(f"{len(texts) - len(set(texts))} question(s) posee(s) deux fois")
+        lost = [
+            f"{q['external_id']} -> {ev['document_external_id']}"
+            for q in self.questions
+            for ev in q.get("gold_evidence") or []
+            if ev["document_external_id"] not in known
+        ]
+        if lost:
+            out.append(f"{len(lost)} document(s) attendu(s) absent(s) du corpus : {lost[0]}…")
+        return out
+
+
 class Loader(Protocol):
     def __call__(self, raw_dir: Path, **kwargs: Any) -> LoadedDataset: ...
 
@@ -115,7 +143,39 @@ def stratified_sample(
         rng.shuffle(out)
         out = out[:n]
         out.sort(key=lambda q: q["external_id"])
+    elif len(out) < n:
+        kept = {q["external_id"] for q in out}
+        rest = sorted(
+            (q for q in questions if q["external_id"] not in kept), key=lambda q: q["external_id"]
+        )
+        out.extend(rng.sample(rest, n - len(out)))
+        out.sort(key=lambda q: q["external_id"])
     return out
+
+
+def split_questions(
+    questions: list[dict[str, Any]], *, sample: int, test: int = 0, seed: int = 42
+) -> None:
+    """Range chaque question : `eval` (reglage), `test` (verdict) ou `pool` (reserve).
+
+    Choisir la meilleure de dix variantes sur les questions `eval`, puis publier
+    son score sur ces MEMES questions, le surestime : une partie de son avance
+    est de la chance. Le jeu `test`, jamais regarde pendant les reglages, donne
+    le chiffre a publier.
+    """
+    kept = {q["external_id"] for q in stratified_sample(questions, sample, seed=seed)}
+    rest = [q for q in questions if q["external_id"] not in kept]
+    if test > len(rest):
+        raise ValueError(f"{test} questions de test demandees, {len(rest)} restantes")
+    held_out = (
+        {q["external_id"] for q in stratified_sample(rest, test, seed=seed)} if test else set()
+    )
+    for q in questions:
+        q["split"] = (
+            "eval" if q["external_id"] in kept
+            else "test" if q["external_id"] in held_out
+            else "pool"
+        )
 
 
 def read_json(path: Path) -> Any:

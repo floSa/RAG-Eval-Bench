@@ -164,6 +164,11 @@ def dataset_load(
         help="Taille de l'echantillon d'evaluation (0 = tout). Stratifie par type "
              "de question et deterministe : toutes les configs voient les memes questions.",
     ),
+    test: int = typer.Option(
+        0,
+        help="Questions mises de cote pour le verdict final (`run --split test`), "
+             "a ne pas regarder pendant les reglages.",
+    ),
     seed: int = typer.Option(42, help="Graine de l'echantillonnage."),
     raw_dir: Path = typer.Option(RAW_DIR, help="Dossier des fichiers bruts telecharges."),
 ) -> None:
@@ -179,16 +184,22 @@ def dataset_load(
             f"  [yellow]{loaded.metadata['orphan_evidence']} evidence(s) hors corpus, ignorees[/]"
         )
 
+    if problems := loaded.problems():
+        for problem in problems:
+            console.print(f"  [red]{escape(problem)}[/]")
+        console.print("[red]rien n'a ete charge : corriger la source d'abord[/]")
+        raise typer.Exit(1)
+
     questions = loaded.questions
+    if test and not sample:
+        raise typer.BadParameter("--test demande --sample : il faut deux paquets separes")
     if sample:
-        kept = ds.stratified_sample(questions, sample, seed=seed)
-        kept_ids = {q["external_id"] for q in kept}
-        # Les questions non retenues restent en base avec split='pool' :
-        # elles servent a agrandir l'echantillon plus tard sans recharger,
-        # et a verifier a posteriori que l'echantillon est representatif.
-        for q in questions:
-            q["split"] = "eval" if q["external_id"] in kept_ids else "pool"
-        console.print(f"  [cyan]echantillon eval : {len(kept)} questions (seed={seed})[/]")
+        ds.split_questions(questions, sample=sample, test=test, seed=seed)
+        counts = {s: sum(q["split"] == s for q in questions) for s in ("eval", "test", "pool")}
+        console.print(
+            f"  [cyan]{counts['eval']} questions pour regler (eval), {counts['test']} pour le "
+            f"verdict (test), {counts['pool']} en reserve (pool), graine {seed}[/]"
+        )
 
     db.migrate()
     with db.connect() as conn:

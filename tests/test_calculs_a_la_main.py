@@ -56,8 +56,14 @@ def test_recherche_calculee_a_la_main():
     nDCG@3 = (1/log2(3)) / (1 + 1/log2(3) + 1/2) = 0,6309 / 2,1309 = 0,2961.
     """
     par_question, _ = evaluer(
-        NativeIR, [prediction(1, docs=["x", "A", "A", "y", "B"], gold=["A", "B", "C"])]
+        NativeIR,
+        [
+            prediction(1, docs=["x", "A", "A", "y", "B"], gold=["A", "B", "C"]),
+            # Un seul document remonte : les places vides comptent dans k.
+            prediction(2, docs=["A"], gold=["A"]),
+        ],
     )
+    assert par_question[2, "precision@3"] == pytest.approx(1 / 3)
     assert par_question[1, "recall@1"] == 0
     assert par_question[1, "recall@3"] == pytest.approx(1 / 3)
     assert par_question[1, "precision@3"] == pytest.approx(1 / 3)

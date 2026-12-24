@@ -138,6 +138,13 @@ class TestAlignByInput:
         assert len(aligned) == 1
         assert orphans == 1
 
+    def test_question_en_double_garde_ses_deux_notes(self):
+        from ragbench.evaluators.base import align_by_input
+
+        predictions = [{"question_id": 1, "question": "A"}, {"question_id": 2, "question": "A"}]
+        aligned, _ = align_by_input(predictions, ["A", "A"], key=lambda r: r)
+        assert [p["question_id"] for p, _ in aligned] == [1, 2]
+
     def test_cle_absente_traitee_comme_orpheline(self):
         from ragbench.evaluators.base import align_by_input
 

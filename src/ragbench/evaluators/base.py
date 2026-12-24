@@ -112,15 +112,19 @@ def align_by_input(
     Renvoie (paires appariees, nombre de resultats orphelins). Les
     orphelins sont comptes et ecartes, jamais rattaches au petit bonheur.
     """
-    by_question = {p["question"]: p for p in predictions}
+    # Une liste par texte : deux questions identiques recevraient sinon toutes
+    # deux leurs notes sur la derniere.
+    by_question: dict[str | None, list[dict[str, Any]]] = {}
+    for p in predictions:
+        by_question.setdefault(p["question"], []).append(p)
     aligned: list[tuple[dict[str, Any], Any]] = []
     orphans = 0
     for result in results:
-        prediction = by_question.get(key(result))
-        if prediction is None:
+        candidates = by_question.get(key(result))
+        if not candidates:
             orphans += 1
             continue
-        aligned.append((prediction, result))
+        aligned.append((candidates.pop(0), result))
     return aligned, orphans
 
 
