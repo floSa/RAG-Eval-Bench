@@ -62,7 +62,7 @@ def doctor() -> None:
             "extension vector" + ("" if has_vector else " — lancer `ragbench db init`"),
         )
     except Exception as exc:  # noqa: BLE001
-        table.add_row("postgres", "[red]ko[/]", f"{settings.dsn} — {exc}")
+        table.add_row("postgres", "[red]ko[/]", f"{settings.safe_dsn} — {exc}")
 
     result = asyncio.run(probe())
     if result["ok"]:

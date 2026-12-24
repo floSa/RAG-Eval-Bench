@@ -75,6 +75,11 @@ class Settings:
         )
 
     @property
+    def safe_dsn(self) -> str:
+        """DSN affichable : sans le mot de passe."""
+        return f"postgresql://{self.db_user}:***@{self.db_host}:{self.db_port}/{self.db_name}"
+
+    @property
     def admin_dsn(self) -> str:
         """DSN sur la base `postgres`, pour creer la base cible."""
         return (

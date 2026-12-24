@@ -61,6 +61,7 @@ from deepeval.models.base_model import DeepEvalBaseLLM  # noqa: E402
 from deepeval.test_case import LLMTestCase  # noqa: E402
 from openai import AsyncOpenAI, OpenAI  # noqa: E402
 
+from ..llm import thinking_body  # noqa: E402
 from ..settings import settings as default_settings  # noqa: E402
 from .base import EvalContext, Score, align_by_input, register  # noqa: E402
 
@@ -87,6 +88,13 @@ class LocalJudge(DeepEvalBaseLLM):
         # modele dans le corps de la requete.
         self.model_id = model
         settings = default_settings
+        # Meme reglages pour les deux clients. Reflexion coupee : « chat »
+        # raisonne par defaut, plusieurs minutes par jugement. Graine fixee :
+        # sans elle, deux passes du meme juge sur les memes questions donnent
+        # des scores differents (faithfulness 1.000 puis 0.583).
+        self._request = {
+            "model": model, "temperature": 0.0, "seed": 0, "extra_body": thinking_body(False),
+        }
         self._sync = OpenAI(
             base_url=settings.llm_base_url,
             api_key=settings.llm_api_key,
@@ -120,31 +128,13 @@ class LocalJudge(DeepEvalBaseLLM):
 
     def generate(self, prompt: str, schema: Any = None) -> Any:
         response = self._sync.chat.completions.create(
-            model=self.model_id,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.0,
-            # Graine fixee : sans elle, deux passes du MEME juge sur les
-            # MEMES questions a temperature 0 donnent des scores differents.
-            # Mesure sur 5 questions : faithfulness 1.000 puis 0.583. Un
-            # resultat de juge non reproductible ne peut fonder aucune
-            # conclusion, et la variabilite se confond avec l'effet qu'on
-            # cherche a mesurer.
-            seed=0,
+            messages=[{"role": "user", "content": prompt}], **self._request
         )
         return self._coerce(response.choices[0].message.content or "", schema)
 
     async def a_generate(self, prompt: str, schema: Any = None) -> Any:
         response = await self._async.chat.completions.create(
-            model=self.model_id,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.0,
-            # Graine fixee : sans elle, deux passes du MEME juge sur les
-            # MEMES questions a temperature 0 donnent des scores differents.
-            # Mesure sur 5 questions : faithfulness 1.000 puis 0.583. Un
-            # resultat de juge non reproductible ne peut fonder aucune
-            # conclusion, et la variabilite se confond avec l'effet qu'on
-            # cherche a mesurer.
-            seed=0,
+            messages=[{"role": "user", "content": prompt}], **self._request
         )
         return self._coerce(response.choices[0].message.content or "", schema)
 
@@ -170,22 +160,6 @@ class DeepEvalEvaluator:
         judge = LocalJudge(ctx.config.models.judge)
         thresholds = {**DEFAULT_THRESHOLDS, **(ctx.options.get("thresholds") or {})}
 
-        # ignore_errors=True est indispensable avec un juge local.
-        #
-        # Les metriques de DeepEval exigent des sorties JSON structurees dont
-        # les schemas sont parfois profonds (ContextualPrecision en
-        # particulier). Un petit modele local produit reguliement du JSON
-        # legerement invalide, et sans cette option DeepEval leve — une seule
-        # sortie mal formee sur 200 questions ferait tomber toute
-        # l'evaluation.
-        #
-        # Avec l'option, l'echec devient un score MANQUANT, comptabilise dans
-        # la couverture publiee plus bas. C'est la bonne lecture : le juge n'a
-        # pas su trancher, ce n'est ni un bon ni un mauvais score, et une
-        # couverture qui s'effondre est en soi le signal qu'il faut un juge
-        # plus capable.
-        # NB : dans DeepEval 4.x, ignore_errors n'est plus un parametre des
-        # metriques mais un ErrorConfig passe a evaluate() — voir plus bas.
         common = {"model": judge, "async_mode": True}
         metrics = [
             FaithfulnessMetric(threshold=thresholds["faithfulness"], **common),
