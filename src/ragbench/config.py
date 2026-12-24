@@ -291,6 +291,13 @@ class PipelineConfig(_Frozen):
     @classmethod
     def from_yaml(cls, path: str | Path) -> PipelineConfig:
         data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+        if isinstance(data, dict) and "variants" in data:
+            names = [v.get("name", "?") for v in data["variants"]]
+            raise ValueError(
+                f"{path} contient plusieurs configurations : ajouter --matrix a `ragbench run`, "
+                f"ou en designer une, par exemple {path}:{names[0]} (disponibles : "
+                f"{', '.join(names)})"
+            )
         return cls.model_validate(data)
 
     @classmethod

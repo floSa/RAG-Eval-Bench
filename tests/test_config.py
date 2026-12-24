@@ -1,6 +1,10 @@
 """Le hash de config est l'identite d'un run : s'il est instable ou trop
 sensible, tout le suivi longitudinal est faux. D'ou ces tests."""
 
+from pathlib import Path
+
+import pytest
+
 from ragbench.config import ChunkingConfig, PipelineConfig, RetrievalConfig
 
 
@@ -135,3 +139,8 @@ def test_techniques_de_requete_dans_le_hash():
     decompose = PipelineConfig(name="a", retrieval=RetrievalConfig(query_decompose=True))
     hyde = PipelineConfig(name="a", retrieval=RetrievalConfig(hyde=True))
     assert len({base.hash(), decompose.hash(), hyde.hash()}) == 3
+
+
+def test_matrice_chargee_sans_matrix_dit_quoi_faire():
+    with pytest.raises(ValueError, match="ajouter --matrix.*mes-essais.yml:depart"):
+        PipelineConfig.from_yaml(Path(__file__).parents[1] / "configs" / "mes-essais.yml")

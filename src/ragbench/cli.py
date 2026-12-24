@@ -524,11 +524,12 @@ def diagnose_compare(
 @app.command("runs")
 def runs_list(limit: int = 20) -> None:
     """Derniers runs."""
-    table = Table("id", "label", "config", "hash", "dataset", "n", "echecs", "statut", "date")
+    table = Table("id", "label", "hash", "dataset", "n", "echecs", "statut", "date")
+    table.columns[1].no_wrap, table.columns[1].overflow = False, "fold"
     with db.connect() as conn:
         rows = conn.execute(
             """
-            SELECT r.id, r.label, c.name AS config_name, r.config_hash, d.name AS dataset,
+            SELECT r.id, coalesce(r.label, c.name) AS label, r.config_hash, d.name AS dataset,
                    r.n_questions, r.n_failed, r.status, r.started_at
             FROM runs r
             JOIN configs c ON c.hash = r.config_hash
@@ -539,7 +540,7 @@ def runs_list(limit: int = 20) -> None:
         ).fetchall()
     for r in rows:
         table.add_row(
-            str(r["id"]), r["label"] or "", r["config_name"], r["config_hash"][:8], r["dataset"],
+            str(r["id"]), r["label"], r["config_hash"][:8], r["dataset"],
             str(r["n_questions"]), str(r["n_failed"]), r["status"],
             r["started_at"].strftime("%d/%m %H:%M"),
         )
