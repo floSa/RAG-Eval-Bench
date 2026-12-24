@@ -53,7 +53,12 @@ class Settings:
     llm_base_url: str = field(
         default_factory=lambda: _env("LLM_BASE_URL", "http://127.0.0.1:8080/v1")
     )
-    llm_api_key: str = field(default_factory=lambda: _env("LLM_API_KEY", ""))
+    # Jamais vide : le client OpenAI refuse de se construire sans cle, et
+    # `doctor` plantait au lieu de dire que la cle manque. Un serveur local
+    # sans authentification ignore cette valeur.
+    llm_api_key: str = field(
+        default_factory=lambda: _env("LLM_API_KEY", "") or "LLM_API_KEY-absente"
+    )
 
     # Nombre d'appels LLM simultanes. Demander plus que ce que le service
     # central absorbe ne fait que remplir sa file d'attente.

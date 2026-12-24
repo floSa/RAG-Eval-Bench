@@ -48,6 +48,7 @@ def doctor() -> None:
     modele manque coute une heure de GPU.
     """
     table = Table("Composant", "Etat", "Detail")
+    base_ok = True
 
     try:
         with db.connect() as conn:
@@ -62,6 +63,7 @@ def doctor() -> None:
             "extension vector" + ("" if has_vector else " — lancer `ragbench db init`"),
         )
     except Exception as exc:  # noqa: BLE001
+        base_ok = False
         table.add_row("postgres", "[red]ko[/]", f"{settings.safe_dsn} — {exc}")
 
     result = asyncio.run(probe())
@@ -73,6 +75,8 @@ def doctor() -> None:
         table.add_row("inference", "[red]ko[/]", f"{result['base_url']} — {result['error']}")
 
     console.print(table)
+    if not (base_ok and result["ok"]):
+        raise typer.Exit(1)
 
 
 @db_app.command("init")

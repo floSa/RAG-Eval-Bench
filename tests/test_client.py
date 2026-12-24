@@ -38,3 +38,20 @@ def test_seules_les_pannes_passageres_sont_reessayees(code, appels):
         asyncio.run(appeler())
     assert serveur.appels == appels
     serveur.shutdown()
+
+
+def test_doctor_sans_cle_ni_services_explique_au_lieu_de_planter(monkeypatch):
+    """Le cas du premier lancement."""
+    monkeypatch.setenv("LLM_API_KEY", "")
+    cfg = Settings(db_port=1, llm_base_url="http://127.0.0.1:1/v1")
+    for module in ("db", "llm", "cli"):
+        cible = __import__(f"ragbench.{module}", fromlist=["x"])
+        nom = "default_settings" if hasattr(cible, "default_settings") else "settings"
+        monkeypatch.setattr(cible, nom, cfg)
+    from typer.testing import CliRunner
+
+    from ragbench.cli import app
+
+    resultat = CliRunner().invoke(app, ["doctor"])
+    assert resultat.exit_code == 1
+    assert "postgres" in resultat.output and "inference" in resultat.output
