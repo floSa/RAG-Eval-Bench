@@ -825,7 +825,7 @@ def calibrate_cmd(
         table.add_row(
             escape(f"{res.evaluator}/{res.metric}"),
             kappa,
-            f"[{res.kappa_low:+.2f}, {res.kappa_high:+.2f}]",
+            "—" if math.isnan(res.kappa) else f"[{res.kappa_low:+.2f}, {res.kappa_high:+.2f}]",
             f"{res.raw_agreement:.3f}",
             f"{res.false_positive_rate:.3f}",
             f"{res.false_negative_rate:.3f}",

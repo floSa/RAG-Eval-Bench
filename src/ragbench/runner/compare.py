@@ -295,7 +295,7 @@ class Calibration:
 
     def verdict(self) -> str:
         if math.isnan(self.kappa):
-            return "indefini (l'un des deux ne varie pas)"
+            return "indefini (la reference ou le juge donne la meme note partout)"
         if self.kappa < 0.4:
             return "faible — ce juge ne mesure pas la meme chose que la reference"
         if self.kappa < 0.6:
@@ -411,7 +411,10 @@ def calibrate(
                     kappa_high=high,
                     evaluator=evaluator,
                     metric=metric,
-                    kappa=stats.cohen_kappa(ref_bin, judge_bin),
+                    # Reference constante (tout est juste) : le kappa vaut 0
+                    # quoi que fasse le juge. Ce n'est pas un desaccord.
+                    kappa=(stats.cohen_kappa(ref_bin, judge_bin)
+                           if len(set(ref_bin)) > 1 else float("nan")),
                     raw_agreement=agree / len(ref_bin),
                     n=len(ref_bin),
                     false_positive_rate=fp / len(ref_bin),

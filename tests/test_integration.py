@@ -180,6 +180,15 @@ def test_filtre_du_tableau_de_bord_sur_un_run_a_un_passage(runs, cfg):
     assert not any("Filtre impossible" in w.value for w in app.warning)
 
 
+def test_calibration_sur_une_reference_constante(runs, cfg):
+    """Tout est juste sur k5 : le kappa vaut 0 quoi que fasse le juge, et le
+    banc l'appelait « faible »."""
+    assert {s["value"] for s in scores(cfg, runs["k5"], "native.answer")
+            if s["metric"] == "contains"} == {1.0}
+    accord = {c.metric: c for c in runner.calibrate(runs["k5"], settings=cfg)}
+    assert accord["em"].verdict().startswith("indefini")
+
+
 def test_corpus_modifie_index_refuse_puis_reconstruit(cli, cfg, llm, tmp_path):
     """Apres un rechargement, l'index gardait les anciens passages : la
     campagne evaluait un corpus qui n'existait plus."""
