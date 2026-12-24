@@ -177,6 +177,7 @@ def test_filtre_du_tableau_de_bord_sur_un_run_a_un_passage(runs, cfg):
     filtre.set_value(next(o for o in filtre.options if o.startswith("Retrieval OK"))).run()
     assert not app.exception
     assert any(c.value == f"{attendu} question(s) sur 96" for c in app.caption)
+    assert not any("Filtre impossible" in w.value for w in app.warning)
 
 
 def test_corpus_modifie_index_refuse_puis_reconstruit(cli, cfg, llm, tmp_path):
