@@ -42,7 +42,7 @@ rerank-hf-cuda = ["transformers>=4.51", "torch>=2.4"]
 cuda = ["torch>=2.4"]
 
 [project.scripts]
-ragbench = "ragbench.cli:app"
+ragbench = "ragbench.cli:main"
 
 [build-system]
 requires = ["hatchling"]

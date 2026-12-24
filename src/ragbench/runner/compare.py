@@ -109,7 +109,12 @@ def summarize(run_id: int, *, settings: Settings | None = None) -> RunSummary:
             status=run["status"],
             n_questions=run["n_questions"],
             n_failed=run["n_failed"],
-            warnings=run["warnings"] or [],
+            warnings=[
+                *(run["warnings"] or []),
+                *([f"campagne en echec ({run['n_failed']}/{run['n_questions']} questions sans "
+                   "reponse, dont trop de pannes) : ces scores ne decrivent pas le jeu, relancer la campagne"]
+                  if run["status"] == "failed" else []),
+            ],
             usage=run["usage"] or {},
         )
 
@@ -142,8 +147,66 @@ class ComparisonResult:
     comparison: stats.Comparison
     n_dropped_a: int
     n_dropped_b: int
-    mcnemar: tuple[int, int, float] | None = None
-    binary: bool = False
+    # p-value corrigee par Holm quand plusieurs metriques sont comparees.
+    p_adjusted: float = float("nan")
+
+    def outcome(self, margin: float = 0.05) -> str:
+        return self.comparison.outcome(
+            margin=margin, p_adjusted=self.p_adjusted,
+            higher_is_better=self.metric not in LOWER_IS_BETTER,
+        )
+
+
+# Metriques dont une hausse est une mauvaise nouvelle.
+LOWER_IS_BETTER = {"false_abstention"}
+
+
+def comparability_warnings(
+    run_a: int, run_b: int, *, settings: Settings | None = None
+) -> list[str]:
+    """Raisons de ne pas attribuer l'ecart a la seule configuration."""
+    settings = settings or default_settings
+    with db.connect(settings) as conn:
+        a, b = (
+            conn.execute(
+                "SELECT r.*, c.payload FROM runs r JOIN configs c ON c.hash = r.config_hash "
+                "WHERE r.id = %s", (run_id,),
+            ).fetchone()
+            for run_id in (run_a, run_b)
+        )
+    out: list[str] = []
+    for name, run in (("A", a), ("B", b)):
+        if run is None:
+            raise ValueError(f"run {run_a if name == 'A' else run_b} introuvable")
+        if run["status"] != "completed":
+            out.append(f"run {name} en statut {run['status']} : campagne incomplete")
+        if run["n_failed"]:
+            out.append(
+                f"run {name} : {run['n_failed']}/{run['n_questions']} questions en echec "
+                "(les pannes sont ecartees de la comparaison)"
+            )
+    if a["config_hash"] == b["config_hash"]:
+        out.append("meme configuration des deux cotes : l'ecart mesure le bruit du banc")
+    if a["payload"]["models"]["judge"] != b["payload"]["models"]["judge"]:
+        out.append(
+            "juges differents : les metriques jugees ne se comparent pas "
+            "(renoter les deux runs avec le meme -o judge=…)"
+        )
+    pa, pb = a.get("provenance") or {}, b.get("provenance") or {}
+    for key, label in (
+        ("corpus_hash", "le corpus a change entre les deux runs"),
+        ("prompt_version", "le texte des prompts a change entre les deux runs"),
+    ):
+        if pa.get(key) and pb.get(key) and pa[key] != pb[key]:
+            out.append(label)
+    served_a, served_b = pa.get("models_served") or {}, pb.get("models_served") or {}
+    for alias in sorted(set(served_a) & set(served_b)):
+        if served_a[alias] != served_b[alias]:
+            out.append(
+                f"« {alias} » n'est pas le meme modele : {', '.join(served_a[alias])} "
+                f"puis {', '.join(served_b[alias])}"
+            )
+    return out
 
 
 def compare(
@@ -172,20 +235,16 @@ def compare(
             f"'{evaluator}/{metric}'"
         )
 
-    # Metrique binaire : McNemar est alors plus adapte que le bootstrap,
-    # parce que seules les questions discordantes portent de l'information.
-    binary = all(v in (0.0, 1.0) for v in values_a + values_b)
-
+    comparison = stats.paired_bootstrap(values_a, values_b)
     return ComparisonResult(
         metric=metric,
         evaluator=evaluator,
         run_a=run_a,
         run_b=run_b,
-        comparison=stats.paired_bootstrap(values_a, values_b),
+        comparison=comparison,
         n_dropped_a=len(sa.by_question) - len(common),
         n_dropped_b=len(sb.by_question) - len(common),
-        mcnemar=stats.mcnemar(values_a, values_b) if binary else None,
-        binary=binary,
+        p_adjusted=comparison.p_value,
     )
 
 
@@ -194,12 +253,10 @@ def compare_all(
 ) -> list[ComparisonResult]:
     """Compare toutes les metriques par question communes aux deux runs.
 
-    Avertissement de lecture : enchainer N comparaisons multiplie les
-    chances qu'au moins une ressorte « significative » par hasard. Avec 15
-    metriques a 5 %, on en attend environ une fausse. L'UI et la CLI
-    signalent ce compte plutot que de corriger en silence — une correction
-    de Bonferroni sur des metriques fortement correlees entre elles serait
-    trop conservatrice.
+    Enchainer 15 a 20 comparaisons fait ressortir un gagnant par hasard : la
+    p-value est donc corrigee par Holm sur l'ensemble. C'est prudent quand les
+    metriques se ressemblent (recall@3, recall@5…) ; pour decider sur UNE
+    metrique choisie d'avance, appeler compare(), qui n'a rien a corriger.
     """
     settings = settings or default_settings
     with db.connect(settings) as conn:
@@ -212,6 +269,10 @@ def compare_all(
             out.append(compare(run_a, run_b, evaluator=evaluator, metric=metric, settings=settings))
         except ValueError:
             continue
+    for res, p in zip(
+        out, stats.holm([r.comparison.p_value for r in out]), strict=True
+    ):
+        res.p_adjusted = p
     return out
 
 
@@ -229,10 +290,12 @@ class Calibration:
     # genereux ; les deux chiffres ne disent pas la meme chose.
     false_positive_rate: float
     false_negative_rate: float
+    kappa_low: float = float("nan")
+    kappa_high: float = float("nan")
 
     def verdict(self) -> str:
         if math.isnan(self.kappa):
-            return "indefini (l'un des deux ne varie pas)"
+            return "indefini (la reference ou le juge donne la meme note partout)"
         if self.kappa < 0.4:
             return "faible — ce juge ne mesure pas la meme chose que la reference"
         if self.kappa < 0.6:
@@ -243,6 +306,19 @@ class Calibration:
 
 
 REFERENCE_METRIC = ("native.answer", "contains")
+# Annotations saisies a la main dans l'onglet Annotation. Les annotations
+# derivees (`ground_truth`, etalon externe) n'en font jamais partie.
+HUMAN = ("human", "correct")
+
+
+def human_labels(conn, run_id: int) -> dict[int, float]:
+    """Verdicts humains d'un run ; -1 = question passee par l'annotateur."""
+    rows = conn.execute(
+        "SELECT question_id, value FROM annotations "
+        "WHERE run_id = %s AND annotator = %s AND metric = %s",
+        (run_id, *HUMAN),
+    ).fetchall()
+    return {r["question_id"]: float(r["value"]) for r in rows}
 
 
 def calibrate(
@@ -268,6 +344,8 @@ def calibrate(
     fidelite, seule une annotation humaine tranche — d'ou l'onglet
     Annotation, qui reste necessaire.
 
+    Avec reference=HUMAN, la reference est l'annotation humaine.
+
     Les valeurs de reference sont aussi ecrites dans `annotations` sous
     l'annotateur `ground_truth`, pour qu'elles apparaissent a cote des
     annotations humaines et que les deux soient comparables.
@@ -275,7 +353,16 @@ def calibrate(
     settings = settings or default_settings
 
     with db.connect(settings) as conn:
-        ref_series = metric_series(conn, run_id, reference[0], reference[1])
+        if reference == HUMAN:
+            seed_annotations = False
+            labels = {q: v for q, v in human_labels(conn, run_id).items() if v >= 0}
+            ref_series = MetricSeries(run_id, *HUMAN, labels)
+            if not labels:
+                raise ValueError(
+                    f"aucune annotation humaine sur le run {run_id} — onglet Annotation"
+                )
+        else:
+            ref_series = metric_series(conn, run_id, reference[0], reference[1])
         if not ref_series.by_question:
             raise ValueError(
                 f"reference '{reference[0]}/{reference[1]}' absente du run {run_id} — "
@@ -317,11 +404,17 @@ def calibrate(
             fp = sum(1 for a, b in zip(ref_bin, judge_bin, strict=True) if a == 0 and b == 1)
             fn = sum(1 for a, b in zip(ref_bin, judge_bin, strict=True) if a == 1 and b == 0)
 
+            low, high = stats.kappa_interval(ref_bin, judge_bin)
             out.append(
                 Calibration(
+                    kappa_low=low,
+                    kappa_high=high,
                     evaluator=evaluator,
                     metric=metric,
-                    kappa=stats.cohen_kappa(ref_bin, judge_bin),
+                    # Reference constante (tout est juste) : le kappa vaut 0
+                    # quoi que fasse le juge. Ce n'est pas un desaccord.
+                    kappa=(stats.cohen_kappa(ref_bin, judge_bin)
+                           if len(set(ref_bin)) > 1 else float("nan")),
                     raw_agreement=agree / len(ref_bin),
                     n=len(ref_bin),
                     false_positive_rate=fp / len(ref_bin),
@@ -381,5 +474,5 @@ def leaderboard(
                 }
             )
 
-    rows.sort(key=lambda r: r["mean"], reverse=True)
+    rows.sort(key=lambda r: r["mean"], reverse=metric not in LOWER_IS_BETTER)
     return rows

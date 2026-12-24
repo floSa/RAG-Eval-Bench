@@ -1,3 +1,7 @@
+# Les modeles granite4.2:8b, gemma4:e4b et qwen3.5:9b ne sont pas servis par le
+# service central : pointer LLM_BASE_URL vers un serveur qui les a, ou les
+# remplacer. `ragbench run` refuse de demarrer si un modele manque.
+#
 # Comparaison de generateurs sur la meilleure configuration mesuree.
 #
 # Base : configs/recommended.yml (hybride RRF, en-tete contextuel, plafond de
@@ -30,7 +34,7 @@ base:
     strategy: recursive
     chunk_size: 1000
     chunk_overlap: 150
-    document_prefix: "search_document: "
+    document_prefix: ""
     header_fields: [title, source, published_at]
     header_scope: chunk
   retrieval:
@@ -39,7 +43,7 @@ base:
     fetch_k: 30
     rerank: none
     max_per_document: 2
-    query_prefix: "search_query: "
+    query_prefix: ""
     query_rewrite: false
   generation:
     prompt_template: default
@@ -48,8 +52,8 @@ base:
     allow_abstain: true
     thinking: false
   models:
-    embedder: nomic-embed-text:latest
-    judge: gemma4:e4b
+    embedder: embed
+    judge: chat
   seed: 42
 
 variants:

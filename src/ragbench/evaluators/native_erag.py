@@ -75,6 +75,7 @@ class NativeERAG:
         utilities_at_rank: dict[int, list[float]] = {}
         per_question_ndcg: list[float] = []
         per_question_best: list[float] = []
+        n_failed = 0
 
         for pred in scored:
             qid = pred["question_id"]
@@ -94,11 +95,13 @@ class NativeERAG:
                 thinking=False,
             )
 
+            if any(c is None for c in completions):
+                # Appel en echec : l'utilite est inconnue, pas nulle.
+                n_failed += 1
+                continue
+
             utilities: list[float] = []
             for completion in completions:
-                if completion is None:
-                    utilities.append(0.0)
-                    continue
                 answer = completion.text
                 # Utilite graduee plutot que binaire : un passage qui permet
                 # une reponse partielle vaut mieux qu'un passage inutile, et
@@ -149,6 +152,10 @@ class NativeERAG:
                 )
             )
 
+        out.append(
+            Score("coverage", (len(scored) - n_failed) / len(scored), None,
+                  {"n_submitted": len(scored), "n_failed_calls": n_failed})
+        )
         if per_question_ndcg:
             out.append(
                 Score(

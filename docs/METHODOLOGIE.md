@@ -78,14 +78,15 @@ Trois précautions de calcul valent d'être connues, parce qu'elles changent les
 
 ## 3. La discipline statistique
 
-Sur 200 questions, deux points d'écart sont du bruit. Trois outils, chacun pour une
+Sur 200 questions, deux points d'écart sont du bruit. Chaque outil répond à une
 question distincte, dans [stats.py](../src/ragbench/stats.py) :
 
 | Outil | Question | Méthode |
 |---|---|---|
 | `bootstrap_ci` | Quelle est la précision de cette mesure ? | Percentiles du bootstrap, 5 000 tirages |
 | `paired_bootstrap` | B est-il meilleur que A ? | Bootstrap sur la moyenne des **écarts** + test de permutation |
-| `mcnemar` | Idem, sur une métrique binaire | Test binomial exact bilatéral |
+| `holm` | Que reste-t-il après avoir testé vingt métriques ? | p corrigées par la méthode de Holm |
+| `required_n` | Combien de questions pour voir cet écart ? | Calcul de puissance sur données appariées |
 | `cohen_kappa` | Le juge dit-il la même chose que la référence ? | Accord corrigé du hasard |
 
 **L'appariement est le point central.** Deux configurations voient les *mêmes* questions.
@@ -98,16 +99,19 @@ différence systématique.
 bornés à [0, 1] et souvent bimodaux (0 ou 1 sur une métrique binaire) : un intervalle
 normal déborderait hors de [0, 1] et serait mal calibré.
 
-Deux garde-fous exposés par l'outil lui-même :
+Trois garde-fous de `ragbench compare` :
 
-- **La zone « limite ».** L'intervalle vient d'un bootstrap, la p-value d'un test de
-  permutation. Ces deux procédures peuvent diverger juste au seuil. Quand c'est le cas,
-  `ragbench compare` affiche **limite** et non **oui** — c'est précisément dans cette
-  zone qu'on tranche à tort avec assurance.
-- **Le compte de faux positifs.** Enchaîner 19 comparaisons à 5 % en produit environ une
-  fausse par hasard. Le nombre attendu est affiché sous chaque tableau, plutôt que
-  corrigé en silence : une correction de Bonferroni sur des métriques fortement
-  corrélées entre elles serait trop conservatrice.
+- **Cinq conclusions, pas deux.** Un écart peut être établi, négligeable, à la limite,
+  prouvé plus petit que la marge (« equivalents »), ou indécis. Leur sens et la décision à
+  prendre : [EVALUER-SANS-SE-TROMPER.md](EVALUER-SANS-SE-TROMPER.md#7-lire-la-conclusion).
+- **La correction pour tests multiples.** Quand toutes les métriques sont testées, les p
+  sont corrigées par Holm. `--metric` en désigne une seule, à choisir avant de regarder.
+- **Les avertissements.** Corpus, prompt, modèle servi ou juge différents entre les deux
+  runs, pannes : la commande le dit avant le tableau.
+
+Vérification par simulation (400 tirages, 20 à 200 questions) : deux réglages identiques
+sont déclarés différents dans 4,3 % des cas au plus, et l'intervalle à 95 % contient la
+vraie valeur dans 94 à 97 % des cas.
 
 ---
 
@@ -127,22 +131,15 @@ Ordre de lecture recommandé pour un run.
    - Rejet correct bas : le modèle invente une réponse quand il n'y en a pas.
 4. **Ne jamais lire la fidélité seule.** Une réponse peut être fidèle aux passages et
    fausse, parce que le mauvais passage a été remonté.
-5. **Comparer avec `ragbench compare`.** Jamais deux moyennes côte à côte.
-
-Lecture du verdict d'une comparaison :
-
-| Affichage | Lecture |
-|---|---|
-| **oui** | L'intervalle de confiance exclut zéro : l'écart est établi |
-| **limite** | Intervalle et test divergent : ne pas trancher |
-| **non** | Écart non démontré : ce n'est pas la preuve qu'il n'existe pas |
+5. **Comparer avec `ragbench compare`.** Jamais deux moyennes côte à côte. Les conclusions
+   possibles et la décision à prendre pour chacune :
+   [EVALUER-SANS-SE-TROMPER.md](EVALUER-SANS-SE-TROMPER.md#7-lire-la-conclusion).
 
 Précautions :
 
-- **Valeurs absolues** : `contains` est une borne basse de la justesse réelle. Les
-  *comparaisons* restent valides, le biais s'annulant dans l'écart apparié.
-- **Faux positifs** : le nombre attendu est affiché sous chaque tableau. Plus on
-  compare de métriques, plus un écart « concluant » peut être un hasard.
+- **`contains` n'est pas la justesse exacte** : il compte faux une réponse juste dite
+  autrement. Relire quelques réponses comptées fausses dans l'onglet *Échecs*.
+- **Combien de réponses ont été notées ?** Lire la couverture à côté de chaque moyenne.
 - **Un juge non calibré** ne tranche rien : voir la section suivante.
 
 ---
@@ -153,39 +150,15 @@ C'est le point le plus important et le moins intuitif de l'évaluation de RAG : 
 non calibré transforme une mesure en opinion, sans prévenir.** Le sujet a produit assez de
 résultats pour mériter son propre document — **[JUGES.md](JUGES.md)**.
 
-L'essentiel :
-
-- Un juge LLM n'est **pas reproductible** d'une passe à l'autre.
-- Un petit juge **ne sait pas tout juger** : certaines métriques sortent à couverture nulle.
-- Un modèle **plus récent** ne juge pas forcément mieux.
-- Seul le **κ de Cohen contre une référence** dit si un juge est utilisable.
-- `contains` a **lui aussi** un plafond : une réponse abrégée correcte est comptée fausse.
-
-Deux conséquences pratiques :
-
-- **Les valeurs de `contains` sont des bornes basses.** Les *comparaisons* restent
-  valides — le biais frappe identiquement les deux configurations et s'annule dans
-  l'écart apparié.
-- **`ragbench calibrate` n'est pas optionnel.** Un juge à κ < 0,4 sur votre domaine ne
-  doit pas servir à trancher.
+À retenir : un petit juge peut être excellent sur des phrases courtes et se tromper sur vos
+textes. Seul le **κ de Cohen contre une référence**, sur vos données, dit s'il est utilisable.
 
 ---
 
-## 6. Défauts trouvés en exécutant, pas en relisant
+## 6. Défauts qu'un banc trouve et qu'une relecture ne voit pas
 
-Six défauts ont été trouvés en faisant tourner le banc, sur le corpus public. Aucun n'était visible à la
-lecture du code, et cinq sur six étaient **silencieux** — ni erreur, ni exception, juste
-des chiffres faux d'apparence plausible. C'est l'argument principal pour un banc plutôt
-qu'une revue.
-
-| Défaut | Symptôme observé | Ce qu'on aurait conclu à tort |
-|---|---|---|
-| `gemma4:e4b` est un modèle à raisonnement | 465 tokens de réflexion pour 20 caractères de réponse ; avec `max_tokens=512`, un tiers des réponses **vides** | « Le générateur échoue sur ces questions » |
-| `/v1` ignore `think` en silence | Tokens de réflexion facturés, réglage sans effet | « Désactiver le raisonnement ne change rien » |
-| `plainto_tsquery` assemble en ET | Recherche lexicale à **zéro résultat** sur les 200 questions | « Le lexical est inutile sur ce corpus » |
-| Reranking sans `thinking=False` | Budget de 4 tokens mangé par la réflexion, chaîne vide, tous les scores à 0, ordre inchangé — pour 4 000 appels LLM | « Le reranking n'apporte rien » |
-| DeepEval renvoie hors ordre | En asynchrone, les cas reviennent dans l'ordre de **complétion**. Un `zip` positionnel attribue chaque score à la mauvaise question — et les moyennes agrégées restent **identiques**, ce sont les mêmes valeurs permutées | Rien du tout : le défaut ne se voit que dans le drill-down |
-| Chunks sans source ni date | Le générateur répond « le contexte ne contient pas d'article de The Verge » avec le bon article au rang 2 | « Le retrieval a échoué » |
+Des exemples réels sont sur la branche `main`
+([METHODOLOGIE, section 6](https://github.com/floSa/RAG-Eval-Bench/blob/main/docs/METHODOLOGIE.md#6-défauts-trouvés-en-exécutant-pas-en-relisant)).
 
 ---
 
@@ -199,8 +172,8 @@ Sections d'honnêteté, à lire avant d'extrapoler.
 - **La fidélité validée automatiquement.** La calibration automatique ne couvre pas la
   fidélité : elle demande une annotation humaine — voir
   [JUGES.md](JUGES.md#5-fidélité-et-justesse).
-- **La latence en conditions réelles.** Les temps mesurés le sont sous
-  `OLLAMA_NUM_PARALLEL=4`, avec un GPU dédié à la campagne. Ils ne préjugent pas d'une
+- **La latence en conditions réelles.** Les temps mesurés le sont pendant
+  une campagne, avec plusieurs questions en parallèle. Ils ne préjugent pas d'une
   latence utilisateur en production.
 - **La généralisation d'un corpus à l'autre.** Une conclusion vaut pour le corpus sur
   lequel elle a été mesurée. Un résultat obtenu sur un corpus ne se transpose pas : il se

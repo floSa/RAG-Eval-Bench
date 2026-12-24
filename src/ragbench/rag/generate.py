@@ -12,13 +12,14 @@ import re
 import time
 from dataclasses import dataclass
 
-from ..config import PipelineConfig
+from ..config import MAX_CONTEXT_CHARS, PipelineConfig
 from ..llm import LLMClient
 from .retrieve import Context
 
-# A incrementer des qu'un template est modifie. Entre dans le hash via
-# GenerationConfig.prompt_template ? Non — d'ou la verification explicite
-# faite par le runner, qui journalise cette version dans le run.
+# A incrementer des qu'un template est modifie. Le hash ne porte que le NOM du
+# template : cette version est donc ecrite dans runs.provenance, et `compare`
+# signale deux runs qui n'ont pas la meme. tests/test_generation.py echoue si
+# un texte change sans elle.
 PROMPT_VERSION = 1
 
 ABSTAIN_TOKEN = "INSUFFICIENT_CONTEXT"
@@ -41,6 +42,10 @@ _ABSTAIN_PATTERNS = [
     re.compile(r"\bit is impossible to (determine|answer|tell)\b", re.IGNORECASE),
     re.compile(r"\bno (information|details?) (is |are )?(available|provided|given)\b", re.IGNORECASE),
 ]
+
+# Debut des erreurs dues aux REGLAGES (et non a une panne) : elles comptent
+# contre la configuration. Cf. evaluators.base.is_outage.
+CONFIG_FAULTS = ("reponse vide", "reponse coupee")
 
 _ABSTAIN_CLAUSE = (
     f"\nIf the context does not contain the answer, reply exactly: {ABSTAIN_TOKEN}\n"
@@ -103,7 +108,7 @@ class GenerationResult:
     thinking_chars: int = 0
 
 
-def format_context(contexts: list[Context], max_chars: int = 12000) -> str:
+def format_context(contexts: list[Context], max_chars: int = MAX_CONTEXT_CHARS) -> str:
     """Numerote les passages et borne la taille totale.
 
     La numerotation sert au template "cited" et au drill-down manuel. La
@@ -114,6 +119,10 @@ def format_context(contexts: list[Context], max_chars: int = 12000) -> str:
     total = 0
     for i, ctx in enumerate(contexts, start=1):
         block = f"[{i}] {ctx.text.strip()}"
+        if i == 1:
+            # Un premier passage plus long que la borne (strategy=document) est
+            # coupe, pas ecarte : sinon le generateur recevait un contexte VIDE.
+            block = block[:max_chars]
         if total + len(block) > max_chars:
             break
         parts.append(block)
@@ -170,19 +179,29 @@ async def generate(
             answer="",
             abstained=False,
             elapsed_ms=int((time.perf_counter() - started) * 1000),
-            error=str(exc),
+            error=f"{type(exc).__name__}: {exc}",
         )
 
     answer = comp.text
-    if cfg.generation.prompt_template == "decompose" and "ANSWER:" in answer:
-        answer = answer.split("ANSWER:", 1)[1].strip()
+    cut_short = False
+    if cfg.generation.prompt_template == "decompose":
+        _, marker, final = answer.partition("ANSWER:")
+        if marker:
+            answer = final.strip()
+        elif comp.truncated:
+            # La liste de faits a pris tout le budget : il n'y a pas de reponse
+            # finale. La noter telle quelle compterait juste un nom cite au
+            # passage dans les faits.
+            answer, cut_short = "", True
 
     # Reponse vide alors que l'appel a reussi : le budget de generation a
     # ete consomme par le raisonnement. Trace comme une erreur explicite —
     # laisser passer une chaine vide la ferait compter comme une reponse
     # fausse, et le diagnostic serait perdu.
     error = None
-    if not answer.strip():
+    if cut_short:
+        error = f"reponse coupee avant ANSWER: (max_tokens={cfg.generation.max_tokens})"
+    elif not answer.strip():
         error = (
             f"reponse vide : {comp.completion_tokens} tokens generes pour "
             f"max_tokens={cfg.generation.max_tokens}"

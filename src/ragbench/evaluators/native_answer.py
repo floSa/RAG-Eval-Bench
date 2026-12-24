@@ -25,9 +25,8 @@ from __future__ import annotations
 import re
 import string
 from collections import Counter
-from typing import Any
 
-from .base import EvalContext, Score, register
+from .base import EvalContext, Score, is_outage, register
 
 _ARTICLES = re.compile(r"\b(a|an|the)\b", re.IGNORECASE)
 _PUNCT = str.maketrans("", "", string.punctuation)
@@ -58,6 +57,18 @@ def token_f1(prediction: str, gold: str) -> float:
     return 2 * precision * recall / (precision + recall)
 
 
+_POSSESSIVE = re.compile(r"['\u2019]s\b")
+_THOUSANDS = re.compile(r"(?<=\d),(?=\d{3})")
+_NOT_WORD = re.compile(r"[^\w\s]|_")
+
+
+def _words(text: str | None) -> list[str]:
+    """Mots entiers, sans articles. Le trait d'union separe : « Google-owned »
+    contient le mot « google »."""
+    text = _THOUSANDS.sub("", _POSSESSIVE.sub("", (text or "").lower()))
+    return _ARTICLES.sub(" ", _NOT_WORD.sub(" ", text)).split()
+
+
 def contains_gold(prediction: str, gold: str) -> bool:
     """Le gold apparait-il dans la reponse produite ?
 
@@ -66,14 +77,17 @@ def contains_gold(prediction: str, gold: str) -> bool:
     match le compte faux alors que la reponse est juste. Sur les gold
     Yes/no on exige en revanche l'egalite stricte du premier token, sinon
     « ... it is not yes ... » passerait pour bon.
+
+    La comparaison se fait MOT A MOT, pas caractere par caractere : sinon
+    « inconsistent » contient « consistent », « disagree » contient « agree »,
+    et la reponse contraire est comptee juste.
     """
-    norm_pred, norm_gold = normalize(prediction), normalize(gold)
-    if not norm_gold:
+    pred_words, gold_words = _words(prediction), _words(gold)
+    if not gold_words:
         return False
-    if norm_gold in _YES_NO:
-        head = norm_pred.split()
-        return bool(head) and head[0] == norm_gold
-    return norm_gold in norm_pred
+    if len(gold_words) == 1 and gold_words[0] in _YES_NO:
+        return bool(pred_words) and pred_words[0] == gold_words[0]
+    return f" {' '.join(gold_words)} " in f" {' '.join(pred_words)} "
 
 
 @register
@@ -86,18 +100,26 @@ class NativeAnswer:
         by_type: dict[str, list[float]] = {}
         gold_by_type: dict[str, list[str]] = {}
 
-        answerable_ids = {p["question_id"] for p in ctx.answerable()}
+        # Une panne n'est pas une mauvaise reponse : elle n'est pas notee.
+        predictions = [p for p in ctx.predictions if not is_outage(p)]
+        unanswerable = [p for p in ctx.unanswerable() if not is_outage(p)]
+        unanswerable_ids = {p["question_id"] for p in unanswerable}
 
-        for pred in ctx.predictions:
+        for pred in predictions:
             qid = pred["question_id"]
             gold = pred.get("gold_answer") or ""
             answer = pred.get("answer") or ""
             qtype = pred.get("question_type") or "unknown"
-            is_answerable = qid in answerable_ids
+            is_answerable = qid not in unanswerable_ids
 
             if is_answerable:
                 em = float(normalize(answer) == normalize(gold))
+                abstained = bool(pred.get("abstained", False))
                 hit = float(contains_gold(answer, gold))
+                # « No information is available » commence par « no » sans
+                # repondre non : une abstention n'est jamais un oui/non juste.
+                if abstained and normalize(gold) in _YES_NO:
+                    hit = 0.0
                 f1 = token_f1(answer, gold)
 
                 out.append(Score("em", em, qid))
@@ -158,7 +180,6 @@ class NativeAnswer:
                 )
             )
 
-        unanswerable = ctx.unanswerable()
         if unanswerable:
             rate = sum(float(p.get("abstained", False)) for p in unanswerable) / len(unanswerable)
             out.append(
@@ -174,15 +195,3 @@ class NativeAnswer:
             )
 
         return out
-
-
-def summarize_answers(predictions: list[dict[str, Any]]) -> dict[str, Any]:
-    """Statistiques descriptives utilisees par le tableau de bord."""
-    lengths = [len(p.get("answer") or "") for p in predictions]
-    lengths.sort()
-    return {
-        "n": len(predictions),
-        "abstained": sum(1 for p in predictions if p.get("abstained")),
-        "errors": sum(1 for p in predictions if p.get("error")),
-        "median_answer_chars": lengths[len(lengths) // 2] if lengths else 0,
-    }

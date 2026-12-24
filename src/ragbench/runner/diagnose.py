@@ -333,12 +333,7 @@ class CurveComparison:
 
     @property
     def verdict(self) -> str:
-        c = self.comparison
-        if c.significant and self.p_holm < 0.05:
-            return "B meilleur" if c.delta > 0 else "B moins bon"
-        if c.significant:
-            return "a la limite (ne survit pas a Holm)"
-        return "non concluant"
+        return self.comparison.outcome(p_adjusted=self.p_holm)
 
 
 def compare_curves(

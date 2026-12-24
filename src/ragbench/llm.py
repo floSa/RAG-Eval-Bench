@@ -21,17 +21,35 @@ import asyncio
 import time
 from dataclasses import dataclass, field
 
-import httpx
 from openai import AsyncOpenAI
 from tenacity import (
     retry,
-    retry_if_exception_type,
+    retry_if_exception,
     stop_after_attempt,
     wait_exponential,
 )
 
 from .settings import Settings
 from .settings import settings as default_settings
+
+
+def thinking_body(thinking: bool | None) -> dict[str, object]:
+    """Corps additionnel pour piloter le raisonnement de « chat » (Qwen3.5).
+
+    Le service central active la reflexion par defaut. Sans consigne
+    explicite (None), on la COUPE : avec un budget max_tokens modeste, la
+    reflexion consomme tout et la reponse ressort vide. True l'active
+    (le raisonnement arrive alors dans message.reasoning_content).
+    """
+    enable = bool(thinking) if thinking is not None else False
+    return {"chat_template_kwargs": {"enable_thinking": enable}}
+
+
+def _worth_retrying(exc: BaseException) -> bool:
+    """Cle refusee, modele inconnu, requete invalide : reessayer ne fait que
+    repousser l'erreur de plusieurs secondes par question."""
+    status = getattr(exc, "status_code", None)
+    return status is None or status in (408, 409, 429) or status >= 500
 
 
 @dataclass
@@ -45,16 +63,8 @@ class Completion:
     # completion_tokens : un banc qui ignore ces tokens sous-estime son cout
     # d'un ordre de grandeur sur les modeles a raisonnement.
     thinking: str = ""
-
-    @property
-    def is_empty(self) -> bool:
-        """Reponse vide alors qu'un appel a bien eu lieu.
-
-        Symptome typique d'un budget max_tokens epuise par le raisonnement.
-        A compter separement des erreurs : l'appel a reussi, c'est le
-        resultat qui est inexploitable.
-        """
-        return not self.text.strip()
+    # Le serveur s'est arrete sur max_tokens, pas parce qu'il avait fini.
+    truncated: bool = False
 
 
 @dataclass
@@ -98,18 +108,24 @@ class LLMClient:
         )
         self._sem = asyncio.Semaphore(self.cfg.llm_concurrency)
         self.usage = Usage()
-        # Echappatoire assumee vers l'API native d'Ollama, utilisee UNIQUEMENT
-        # quand une config demande explicitement d'activer ou de desactiver le
-        # raisonnement. L'endpoint OpenAI-compatible d'Ollama ignore le champ
-        # `think` sans le signaler, tout en facturant les tokens de reflexion :
-        # mesure faite sur gemma4:e4b, 499 tokens generes avec raisonnement
-        # contre 7 sans, pour la meme reponse.
-        # Tout le reste du banc continue de passer par /v1, donc vLLM et les
-        # frameworks d'evaluation fonctionnent sans changement — ils n'ont
-        # simplement pas acces a ce reglage.
-        base = self.cfg.llm_base_url.rstrip("/")
-        self._ollama_native = base[: -len("/v1")] if base.endswith("/v1") else None
-        self._http = httpx.AsyncClient(timeout=self.cfg.llm_timeout_s)
+        # Alias demande -> modeles annonces par le serveur. « chat » est un
+        # alias : le modele derriere peut changer sans que la config bouge.
+        self.served: dict[str, set[str]] = {}
+
+    async def require(self, *models: str) -> None:
+        """Echoue tout de suite si un modele demande n'est pas servi.
+
+        Sans cela, chaque question echoue une par une et l'on obtient, au bout
+        de la campagne, un run sans aucune mesure.
+        """
+        served = {m.id for m in (await self._client.models.list()).data}
+        # Ollama liste « nom:latest » pour un modele demande sans etiquette.
+        missing = sorted(m for m in set(models) if not {m, f"{m}:latest"} & served)
+        if missing:
+            raise ValueError(
+                f"modele(s) non servi(s) par {self.cfg.llm_base_url} : {', '.join(missing)} "
+                f"(disponibles : {', '.join(sorted(served))})"
+            )
 
     # -- generation --------------------------------------------------------
 
@@ -130,22 +146,10 @@ class LLMClient:
             messages.append({"role": "system", "content": system})
         messages.append({"role": "user", "content": prompt})
 
-        if thinking is not None and self._ollama_native:
-            out = await self._complete_ollama_native(
-                messages,
-                model=model,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                seed=seed,
-                thinking=thinking,
-            )
-            self.usage.add(role, out)
-            return out
-
         @retry(
             stop=stop_after_attempt(self.cfg.llm_max_retries),
             wait=wait_exponential(multiplier=1, min=2, max=30),
-            retry=retry_if_exception_type(Exception),
+            retry=retry_if_exception(_worth_retrying),
             reraise=True,
         )
         async def _call() -> Completion:
@@ -156,69 +160,26 @@ class LLMClient:
                 temperature=temperature,
                 max_tokens=max_tokens,
                 seed=seed,
+                extra_body=thinking_body(thinking),
             )
             elapsed = int((time.perf_counter() - started) * 1000)
             usage = resp.usage
+            self.served.setdefault(model, set()).add(resp.model or "?")
+            msg = resp.choices[0].message
             return Completion(
-                text=(resp.choices[0].message.content or "").strip(),
+                text=(msg.content or "").strip(),
                 model=model,
                 latency_ms=elapsed,
                 prompt_tokens=getattr(usage, "prompt_tokens", 0) or 0,
                 completion_tokens=getattr(usage, "completion_tokens", 0) or 0,
+                truncated=resp.choices[0].finish_reason == "length",
+                thinking=(getattr(msg, "reasoning_content", None) or "").strip(),
             )
 
         async with self._sem:
             out = await _call()
         self.usage.add(role, out)
         return out
-
-    async def _complete_ollama_native(
-        self,
-        messages: list[dict[str, str]],
-        *,
-        model: str,
-        temperature: float,
-        max_tokens: int,
-        seed: int | None,
-        thinking: bool,
-    ) -> Completion:
-        """Appel via /api/chat, seul endpoint qui honore `think`."""
-
-        @retry(
-            stop=stop_after_attempt(self.cfg.llm_max_retries),
-            wait=wait_exponential(multiplier=1, min=2, max=30),
-            reraise=True,
-        )
-        async def _call() -> Completion:
-            started = time.perf_counter()
-            resp = await self._http.post(
-                f"{self._ollama_native}/api/chat",
-                json={
-                    "model": model,
-                    "messages": messages,
-                    "stream": False,
-                    "think": thinking,
-                    "options": {
-                        "temperature": temperature,
-                        "num_predict": max_tokens,
-                        **({"seed": seed} if seed is not None else {}),
-                    },
-                },
-            )
-            resp.raise_for_status()
-            data = resp.json()
-            message = data.get("message", {})
-            return Completion(
-                text=(message.get("content") or "").strip(),
-                model=model,
-                latency_ms=int((time.perf_counter() - started) * 1000),
-                prompt_tokens=data.get("prompt_eval_count", 0) or 0,
-                completion_tokens=data.get("eval_count", 0) or 0,
-                thinking=(message.get("thinking") or "").strip(),
-            )
-
-        async with self._sem:
-            return await _call()
 
     async def complete_many(
         self, prompts: list[str], **kwargs
@@ -244,18 +205,21 @@ class LLMClient:
         @retry(
             stop=stop_after_attempt(self.cfg.llm_max_retries),
             wait=wait_exponential(multiplier=1, min=2, max=30),
+            retry=retry_if_exception(_worth_retrying),
             reraise=True,
         )
         async def _call(batch: list[str]) -> list[list[float]]:
             resp = await self._client.embeddings.create(model=model, input=batch)
             # L'ordre de sortie n'est pas garanti par la spec : on retrie sur
             # l'index plutot que de faire confiance a la position.
+            self.served.setdefault(model, set()).add(resp.model or "?")
             ordered = sorted(resp.data, key=lambda d: d.index)
             return [d.embedding for d in ordered]
 
-        # Ollama tolere mal les gros lots d'embeddings (charge memoire cote
-        # serveur) : on decoupe, et on parallelise les lots plutot que de
+        # Les gros lots d'embeddings chargent le serveur : on decoupe, et on parallelise les lots plutot que de
         # grossir le lot.
+        # (LiteLLM accepte jusqu'a 8192 jetons par texte ; les chunks de
+        # ~1000 caracteres sont loin du plafond.)
         batch_size = 32
         batches = [texts[i : i + batch_size] for i in range(0, len(texts), batch_size)]
 
@@ -274,7 +238,6 @@ class LLMClient:
 
     async def close(self) -> None:
         await self._client.close()
-        await self._http.aclose()
 
     async def __aenter__(self) -> LLMClient:
         return self

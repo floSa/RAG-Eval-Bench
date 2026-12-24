@@ -28,7 +28,7 @@ les réponses.
 | `db` | `pgvector/pgvector:pg17` | 5432 | **5432** | Corpus, embeddings, runs, prédictions, scores, annotations |
 | `ui` | build `docker/Dockerfile` | 8501 | **8502** | Tableau de bord Streamlit |
 | `runner` | build `docker/Dockerfile` | — | — | Exécution de campagnes. Profil `jobs`, pas un service permanent |
-| `ollama-central` | *externe* (dépôt `llm-service`) | 11434 | 11434 | Génération, embeddings, jugement |
+| `llm-central` | *externe* (dépôt `LLM-Service`, LiteLLM) | 8080 | 8080 | Génération, embeddings, jugement |
 
 `ui` et `runner` partagent **la même image** : deux points d'entrée sur le même code.
 Deux images divergeraient tôt ou tard, et le tableau de bord afficherait des résultats
@@ -42,27 +42,24 @@ parcours exact :
 -c shared_buffers=512MB -c work_mem=64MB -c max_parallel_workers_per_gather=4
 ```
 
-Ports hôte réservés à ce projet dans `~/mes_projets/PORTS.md` : **5432** (pgvector) et
-**8502** (Streamlit). Le port 11435 de l'ancienne application a été libéré.
+Les deux ports hôte n'écoutent que sur `127.0.0.1` : ni la base ni le tableau de bord ne
+sont visibles depuis le réseau local.
 
 ---
 
 ## 3. Stack technologique
 
-| Couche | Technologie | Version |
-|---|---|---|
-| Langage | Python | 3.12 |
-| Gestion de paquets | uv | `pyproject.toml` + `uv.lock` |
-| Base de données | PostgreSQL | 17.10 |
-| Extension vectorielle | pgvector | 0.5.0 (client Python) |
-| Accès base | psycopg | 3.3.4 |
-| Client d'inférence | openai | 2.52.0 |
-| Validation de configuration | pydantic | 2.13.4 |
-| CLI | typer / rich | 0.27.0 / 14.3.4 |
-| Interface | streamlit | 1.60.0 |
-| Évaluation externe | ragas / deepeval | 0.4.3 / 4.1.5 |
-| Tests | pytest | 9.1.1 |
-| Lint | ruff | configuré dans `pyproject.toml` |
+| Couche | Technologie |
+|---|---|
+| Langage, paquets | Python 3.12, uv (`pyproject.toml` + `uv.lock`) |
+| Base de données | PostgreSQL 17 + pgvector, accès par psycopg 3 |
+| Client d'inférence | openai 2.x |
+| Configuration, commandes | pydantic, typer, rich |
+| Interface | Streamlit |
+| Évaluation externe (extras) | Ragas, DeepEval |
+| Tests, lint | pytest, ruff |
+
+Les versions exactes sont dans `uv.lock`.
 
 ---
 
@@ -99,7 +96,7 @@ flowchart TD
     scores --> cal[calibrate<br/>kappa]
     scores --> ui[tableau de bord]
   end
-  camp -.->|OpenAI-compatible| llm[ollama-central]
+  camp -.->|OpenAI-compatible| llm[llm-central]
   ev -.->|OpenAI-compatible| llm
 ```
 
@@ -108,10 +105,10 @@ Scénario détaillé d'une question, en mode dense avec plafond par document :
 ```mermaid
 sequenceDiagram
   participant W as Worker
-  participant O as ollama-central
+  participant O as llm-central
   participant P as pgvector
-  W->>O: embeddings(search_query: question)
-  O-->>W: vecteur 768
+  W->>O: embeddings(question)
+  O-->>W: vecteur 1024
   W->>P: parcours exact, fetch_k=20 chunks
   P-->>W: 20 candidats
   W->>W: plafond 2 chunks/document, troncature a top_k
@@ -127,7 +124,7 @@ sequenceDiagram
 | Réseau | Services | Rôle |
 |---|---|---|
 | `app-network` | `db`, `ui`, `runner` | Réseau interne du projet |
-| `llm-net` | `ui`, `runner` (+ `ollama-central`) | **External** — créé par `make up` dans `llm-service`. Un seul propriétaire évite les conflits de labels entre composes. |
+| `llm-net` | `ui`, `runner` (+ `llm-central`) | **External** — créé par `LLM-Service`. Un seul propriétaire évite les conflits de labels entre composes. |
 
 | Volume | Monté par | Contenu |
 |---|---|---|
@@ -135,12 +132,13 @@ sequenceDiagram
 | `./data` | `runner` | Fichiers bruts téléchargés (`data/raw/`, non versionné) |
 | `./configs` | `runner` | Matrices d'expérience, versionnées |
 
-Le schéma est dans [schema.sql](../src/ragbench/schema.sql). Trois tables portent
+Le schéma est dans [schema.sql](../src/ragbench/schema.sql). Quatre tables portent
 l'essentiel de la conception :
 
 | Table | Clé de conception |
 |---|---|
 | `corpus_indexes` | Identifiée par `(dataset, index_hash)` où `index_hash = f(découpage, embedder)`. C'est ce qui évite de réindexer pour un changement de `top_k`. |
+| `runs` | Porte la **provenance** : empreinte du corpus, version des prompts, modèles réellement servis. `compare` avertit quand elle diffère entre deux runs. |
 | `scores` | Porte une colonne **`evaluator`**. La même métrique notée par Ragas, par DeepEval et par un évaluateur maison donne trois lignes comparables. Mesurer leur désaccord est l'objet du projet. |
 | `annotations` | Porte une colonne **`annotator`** : `human` pour l'annotation manuelle, `ground_truth` pour les valeurs dérivées des réponses gold. Les deux cohabitent et se comparent. |
 
@@ -156,16 +154,17 @@ Quand un juge est imposé à l'évaluation (`-o judge=…`), les scores sont sto
   native de chaque moteur, **parce que** Ollama et vLLM l'exposent tous deux et que tous
   les frameworks d'évaluation acceptent un `base_url` custom : un seul point d'entrée
   suffit, sans adaptateur maison ni appel externe.
-  *Limite* : l'endpoint `/v1` d'Ollama **ignore silencieusement** le champ `think` tout
-  en facturant les tokens de réflexion. Mesuré sur `gemma4:e4b` : 499 tokens générés
-  avec raisonnement contre 7 sans, pour la même réponse. Une échappatoire vers
-  `/api/chat` est utilisée **uniquement** quand une configuration règle explicitement le
-  raisonnement ([llm.py](../src/ragbench/llm.py)).
+  *Réflexion* : `chat` (Qwen3.5) raisonne par défaut. Le client la coupe sur chaque
+  requête via `extra_body={"chat_template_kwargs": {"enable_thinking": False}}`
+  (`thinking: true` dans la configuration la réactive ; le raisonnement est lu dans
+  `message.reasoning_content`). Même réglage injecté pour le client Ragas
+  ([llm.py](../src/ragbench/llm.py)). Mesures historiques sur Ollama : 499 tokens avec
+  raisonnement contre 7 sans.
 
 - **SQL nu plutôt qu'un ORM**, **parce que** les requêtes de recherche sont la variable
   expérimentale principale du projet : on veut pouvoir les lire et les modifier sans
-  médiation. *Limite* : pas de migrations automatiques ; `schema.sql` est idempotent et
-  rejoué à chaque `ragbench db init`.
+  médiation. *Limite* : pas d'outil de migration ; `schema.sql` est
+  idempotent et rejoué à chaque campagne.
 
 - **Une connexion Postgres par worker** **plutôt qu'**une connexion partagée, **parce
   qu'**une connexion psycopg n'est pas sûre en usage entrelacé : un worker qui attend le
@@ -209,11 +208,11 @@ autorisation, ni chiffrement — et n'est pas destiné à être exposé sur un r
 |---|---|---|
 | Aucun appel réseau sortant à l'exécution | ✅ | Le corpus et les réponses ne quittent pas la machine |
 | `.env` hors du suivi git | ✅ | Il contenait les identifiants de la base ; retiré du suivi en phase 0 |
-| Secrets applicatifs | ✅ | Aucun : `LLM_API_KEY=ollama` est un jeton factice qu'Ollama ignore |
+| Secrets applicatifs | ✅ | Aucun : `LLM_API_KEY` (clé propre de l'application sur le service central) vit dans `.env`, non suivi par git ; `.env.example` ne contient aucun secret |
 | Réseau `llm-net` en `external` | ✅ | Un seul compose propriétaire du réseau |
-| Authentification sur le tableau de bord | ❌ | Streamlit sur 8502 sans mot de passe — à ne pas exposer hors de la machine |
-| Mot de passe Postgres | ❌ | `postgres`/`postgres` par défaut dans `.env.example` — acceptable en local, à changer pour tout autre usage |
-| Télémétrie DeepEval | à confirmer | DeepEval écrit `.deepeval/` avec un fichier de télémétrie. Répertoire ignoré par git ; le comportement réseau n'a pas été audité. |
+| Authentification sur le tableau de bord | ❌ | Aucune. Le port 8502 n'écoute que sur la machine |
+| Mot de passe PostgreSQL | partiel | `postgres`/`postgres` par défaut. Le port est fermé au réseau ; à changer pour tout autre usage |
+| Statistiques d'usage de Ragas, DeepEval, Streamlit | ✅ coupées | Ragas et DeepEval écrivaient à deux adresses externes à chaque évaluation. Vérifié le 24/12/2026 en interceptant les résolutions de noms : aucune |
 
 Le seul flux sortant identifié est le **téléchargement des corpus** depuis Hugging Face,
 opération explicite et ponctuelle (`curl` documenté dans le README), pas un appel
@@ -230,7 +229,7 @@ automatique.
 | Juges LLM | Non reproductibles, même à température 0 avec graine — voir [JUGES.md](JUGES.md) | Les métriques déterministes restent la référence. Répéter les passes de jugement pour estimer la variance |
 | `native.erag` | Utilité nulle à tous les rangs sur un corpus multi-hop : la méthode suppose qu'un document seul suffise | Réserver eRAG au QA à un seul saut. `native.nuggets` répond à la même question sans cette hypothèse |
 | Couverture des juges | `llama3.2:3b` ne produit aucun score pour `contextual_precision` et `contextual_recall` (schémas JSON trop profonds) | Publié avec une couverture de 0. Provisionner un juge plus capable, ou un vérificateur NLI dédié |
-| Validation humaine | Aucune annotation manuelle à ce jour (`annotations` ne contient que des valeurs `ground_truth`) | Nécessaire pour valider les juges de **fidélité**, que la vérité terrain de justesse ne couvre pas |
-| VRAM | 14,5 Go sur 16 en campagne avec `OLLAMA_NUM_PARALLEL=4` | Sans marge. Repasser à 2 si un autre projet a besoin du GPU simultanément |
+| Validation humaine | L'onglet *Annotation* enregistre les notes d'une personne, `calibrate --reference human` les confronte au juge | À faire sur une centaine de réponses avant de croire une métrique de fidélité |
+| Mémoire de la carte | Chat et embeddings tiennent sur environ 4 Go ; un autre gros usage de la carte fait échouer la campagne | Surveiller `nvidia-smi` ; un run à plus de 5 % de pannes est marqué `failed` |
 | Observabilité | Aucune trace OpenTelemetry | Phoenix ou Langfuse en self-hosted, prévu en phase 4 |
-| Lint | 17 avertissements ruff résiduels (lignes longues dans l'interface, formatage printf) | Cosmétique, non bloquant |
+| Rôle `verifier` | Déclaré dans la configuration, utilisé par aucun code | Le retirer changerait toutes les empreintes : laissé en place |

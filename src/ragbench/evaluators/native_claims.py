@@ -6,15 +6,11 @@ directement contre le service LLM local, sans la chaine de dependances de
 RAGChecker (RefChecker, modeles spacy, litellm).
 
 L'apport unique par rapport a Ragas : ce n'est pas un score de fidelite, ce
-sont TROIS chiffres qui designent le coupable.
+sont DEUX chiffres qui designent le coupable.
 
     claim_precision   part des affirmations de la reponse qui sont
                       soutenues par les passages remontes.
                       Basse -> le GENERATEUR invente.
-
-    context_utilization  part des affirmations soutenues qui viennent
-                      effectivement du contexte plutot que de la memoire
-                      du modele.
 
     claim_recall      part des affirmations de la reponse de reference
                       presentes dans la reponse produite.
@@ -22,7 +18,7 @@ sont TROIS chiffres qui designent le coupable.
                       -> le RETRIEVAL n'a pas remonte de quoi repondre.
 
 Un score global de fidelite ne permet pas de choisir entre « changer le
-prompt » et « changer le retriever ». Ces trois-la, si.
+prompt » et « changer le retriever ». Ces deux-la, si.
 
 Limite assumee : l'extraction de claims et la verification passent par le
 juge, donc heritent de ses biais. La proportion de sorties non parsables
@@ -37,13 +33,20 @@ from typing import Any
 
 from .base import EvalContext, Score, register
 
-_EXTRACT_PROMPT = """Break the text below into atomic factual claims.
-Each claim must be a single standalone statement, understandable without the others.
+# La question est fournie : sans elle, une reponse courte (« Oskarn ») n'affirme
+# rien. Mesure du 24/12/2026 : 75 reponses justes sur 80 n'etaient pas notees.
+_EXTRACT_PROMPT = """Break the answer below into atomic factual claims.
+Each claim must be a single standalone statement, understandable without the question.
 Resolve pronouns to the entities they refer to.
+If the answer is only a name, a number, yes or no, use the question to write the full
+statement it makes. Do not judge the answer and do not add facts.
 Output one claim per line, prefixed by "- ". No preamble, no numbering.
-If the text states no factual claim, output exactly: NONE
+If the answer states no factual claim, output exactly: NONE
 
-Text:
+Question:
+{question}
+
+Answer:
 {text}
 
 Claims:"""
@@ -63,6 +66,25 @@ NEUTRAL     - the passages neither support nor contradict the claim
 
 Answer:"""
 
+MIN_FOR_VERDICT = 10
+
+_NEGATED = re.compile(r"\bNOT\s+SUPPORTED\b|\bUNSUPPORTED\b")
+_LABEL = re.compile(r"\b(SUPPORTED|CONTRADICTED|NEUTRAL)\b")
+
+
+def parse_label(completion: Any) -> str:
+    """Verdict du juge, ou UNPARSED (appel en echec, texte sans verdict).
+
+    « **SUPPORTED** » est un verdict : le compter faux parce qu'il est en gras
+    noterait la mise en forme du juge.
+    """
+    text = completion.text.upper() if completion else ""
+    if _NEGATED.search(text):
+        return "NEUTRAL"
+    match = _LABEL.search(text)
+    return match.group(1) if match else "UNPARSED"
+
+
 _LINE = re.compile(r"^\s*[-*•]\s*(.+?)\s*$", re.MULTILINE)
 
 
@@ -73,7 +95,7 @@ def parse_claims(text: str, *, max_claims: int = 12) -> list[str]:
     tantot en lignes nues, parfois avec un preambule. Exiger un format
     strict transformerait une variation de style en score de zero.
     """
-    if not text or text.strip().upper().startswith("NONE"):
+    if not text or text.strip().strip("-*. ").upper() == "NONE":
         return []
 
     claims = [m.group(1).strip() for m in _LINE.finditer(text)]
@@ -114,18 +136,25 @@ class NativeClaims:
 
         # --- 1. extraction des claims, en un seul lot ---------------------
         answer_extractions = await ctx.llm.complete_many(
-            [_EXTRACT_PROMPT.format(text=(p["answer"] or "")[:3000]) for p in usable],
+            [
+                _EXTRACT_PROMPT.format(question=p["question"], text=(p["answer"] or "")[:3000])
+                for p in usable
+            ],
             model=model, role="judge", temperature=0.0, max_tokens=512, thinking=False,
         )
         gold_extractions = await ctx.llm.complete_many(
-            [_EXTRACT_PROMPT.format(text=(p.get("gold_answer") or "")[:3000]) for p in usable],
+            [
+                _EXTRACT_PROMPT.format(
+                    question=p["question"], text=(p.get("gold_answer") or "")[:3000]
+                )
+                for p in usable
+            ],
             model=model, role="judge", temperature=0.0, max_tokens=512, thinking=False,
         )
 
         out: list[Score] = []
         precisions: list[float] = []
         recalls: list[float] = []
-        utilizations: list[float] = []
         n_unparsed = 0
 
         for prediction, answer_raw, gold_raw in zip(usable, answer_extractions, gold_extractions, strict=True):
@@ -155,13 +184,10 @@ class NativeClaims:
                 ],
                 model=model, role="judge", temperature=0.0, max_tokens=6, thinking=False,
             )
-            labels = [
-                (v.text.strip().upper().split()[0] if v and v.text.strip() else "UNPARSED")
-                for v in verdicts
-            ]
-            supported = sum(1 for label in labels if label.startswith("SUPPORTED"))
-            contradicted = sum(1 for label in labels if label.startswith("CONTRADICTED"))
-            judged = sum(1 for label in labels if label != "UNPARSED")
+            labels = [parse_label(v) for v in verdicts]
+            supported = labels.count("SUPPORTED")
+            contradicted = labels.count("CONTRADICTED")
+            judged = len(labels) - labels.count("UNPARSED")
 
             precision = supported / judged if judged else None
             if precision is not None:
@@ -178,33 +204,31 @@ class NativeClaims:
                         # d'hallucination : le contexte dit l'inverse.
                         "contradicted_claims": [
                             c[:200] for c, label in zip(answer_claims, labels, strict=True)
-                            if label.startswith("CONTRADICTED")
+                            if label == "CONTRADICTED"
                         ][:3],
                     },
                 )
             )
-
-            if judged:
-                utilizations.append(supported / len(answer_claims))
-                out.append(
-                    Score("context_utilization", supported / len(answer_claims), qid)
-                )
 
             # --- 3. les claims de reference sont-elles dans la reponse ? ---
             if gold_claims:
                 gold_verdicts = await ctx.llm.complete_many(
                     [
                         _VERIFY_PROMPT.format(
-                            claim=c[:500], passages=(prediction["answer"] or "")[:3000]
+                            # Avec la question : « Oskarn » seul ne soutient rien.
+                            claim=c[:500],
+                            passages=f"Question: {prediction['question']}\n"
+                                     f"Answer: {(prediction['answer'] or '')[:3000]}",
                         )
                         for c in gold_claims
                     ],
                     model=model, role="judge", temperature=0.0, max_tokens=6, thinking=False,
                 )
-                covered = sum(
-                    1 for v in gold_verdicts
-                    if v and v.text.strip().upper().startswith("SUPPORTED")
-                )
+                gold_labels = [parse_label(v) for v in gold_verdicts]
+                if "UNPARSED" in gold_labels:
+                    out.append(Score("claim_recall", None, qid, {"unparsed": True}))
+                    continue
+                covered = gold_labels.count("SUPPORTED")
                 recall = covered / len(gold_claims)
                 recalls.append(recall)
                 out.append(
@@ -224,7 +248,6 @@ class NativeClaims:
         for name, values in [
             ("claim_precision", precisions),
             ("claim_recall", recalls),
-            ("context_utilization", utilizations),
         ]:
             out.append(
                 Score(
@@ -240,7 +263,9 @@ class NativeClaims:
 
         # Le verdict d'attribution, formule en clair : c'est la sortie que le
         # lecteur doit retenir, pas les trois chiffres separes.
-        if mean_precision is not None and mean_recall is not None:
+        # Pas de verdict sur une poignee de notes : une seule reponse notee sur
+        # 80 suffisait a accuser une recherche parfaite.
+        if min(len(precisions), len(recalls)) >= max(MIN_FOR_VERDICT, len(usable) / 2):
             if mean_precision >= 0.7 and mean_recall < 0.5:
                 verdict = (
                     "le generateur est fidele mais incomplet : les passages remontes "
@@ -266,12 +291,13 @@ class NativeClaims:
 
         out.append(
             Score(
-                "coverage", len(usable) / len(ctx.predictions), None,
+                "coverage", len(precisions) / len(usable), None,
                 {
+                    "n_scored": len(precisions),
                     "n_usable": len(usable),
                     "n_total": len(ctx.predictions),
                     "n_unparsed": n_unparsed,
-                    "note": "les reponses vides, en erreur ou abstenues sont ecartees",
+                    "note": "part des reponses soumises au juge qui ont recu une note",
                 },
             )
         )

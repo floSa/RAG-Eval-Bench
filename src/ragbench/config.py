@@ -21,6 +21,10 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
+# Taille maximale des passages transmis au generateur (cf. rag/generate.py).
+MAX_CONTEXT_CHARS = 12000
+
+
 class _Frozen(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -52,10 +56,10 @@ class ChunkingConfig(_Frozen):
     #              chunk en herite, ce qui etait le comportement initial et
     #              se revele insuffisant.
     header_scope: Literal["chunk", "document"] = "chunk"
-    # Prefixe applique aux passages avant embedding. nomic-embed-text attend
-    # "search_document: " cote corpus et "search_query: " cote question ;
-    # l'oublier coute plusieurs points de recall.
-    document_prefix: str = "search_document: "
+    # Prefixe applique aux passages avant embedding. bge-m3 (modele "embed" du
+    # service central) n'en demande aucun ; nomic-embed-text attendait
+    # "search_document: " cote corpus et "search_query: " cote question.
+    document_prefix: str = ""
 
 
 class RetrievalConfig(_Frozen):
@@ -88,7 +92,7 @@ class RetrievalConfig(_Frozen):
     # ecartes.
     max_per_document: int | None = None
     similarity_threshold: float | None = None
-    query_prefix: str = "search_query: "
+    query_prefix: str = ""
     # Reecriture de la question avant recherche (le pipeline d'origine le
     # faisait en dur ; c'est devenu une variable experimentale).
     query_rewrite: bool = False
@@ -151,7 +155,7 @@ class GenerationConfig(_Frozen):
     # rejection (savoir dire "je ne sais pas").
     allow_abstain: bool = True
     # Raisonnement explicite du modele (« thinking »).
-    #   None  = on laisse le modele decider
+    #   None  = coupe (comme False, cf. llm.thinking_body)
     #   False = desactive
     #   True  = force
     # Variable experimentale a part entiere : sur gemma4:e4b, le desactiver
@@ -159,10 +163,8 @@ class GenerationConfig(_Frozen):
     # Reste a savoir ce que ca coute en justesse — c'est precisement ce que
     # le banc doit mesurer, pas ce qu'on doit supposer.
     #
-    # Limite technique : Ollama n'honore ce reglage que sur son endpoint
-    # NATIF /api/chat. Son endpoint OpenAI-compatible ignore le champ
-    # silencieusement tout en facturant les tokens de reflexion. Cf.
-    # llm.LLMClient._complete_ollama_native.
+    # Transmis au service central par requete, dans
+    # extra_body.chat_template_kwargs.enable_thinking. Cf. llm.thinking_body.
     thinking: bool | None = None
 
 
@@ -174,9 +176,10 @@ class ModelConfig(_Frozen):
     documente par le framework CALM). Verifie par PipelineConfig.warnings().
     """
 
-    generator: str = "gemma4:e4b"
-    embedder: str = "nomic-embed-text:latest"
-    judge: str = "gemma4:e4b"
+    # Alias du service LLM central (LiteLLM) : chat, embed, rerank.
+    generator: str = "chat"
+    embedder: str = "embed"
+    judge: str = "chat"
     verifier: str | None = None
 
 
@@ -233,6 +236,15 @@ class PipelineConfig(_Frozen):
         canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(canonical.encode()).hexdigest()[:12]
 
+    def models_needed(self) -> set[str]:
+        """Modeles appeles pendant une campagne (la notation a les siens)."""
+        needed = {self.models.generator}
+        if self.generation.prompt_template != "closed_book" and self.retrieval.mode != "lexical":
+            needed.add(self.models.embedder)
+        if self.retrieval.rerank == "llm" or self.retrieval.clarify:
+            needed.add(self.models.judge)
+        return needed
+
     def warnings(self) -> list[str]:
         """Problemes methodologiques detectables statiquement.
 
@@ -250,6 +262,18 @@ class PipelineConfig(_Frozen):
             out.append(
                 f"temperature={self.generation.temperature} : resultats non reproductibles, "
                 "les ecarts entre configs seront confondus avec le bruit d'echantillonnage"
+            )
+        per_passage = self.chunking.chunk_size + self.chunking.chunk_overlap
+        if self.chunking.strategy == "document":
+            out.append(
+                f"strategy=document : au-dela de {MAX_CONTEXT_CHARS} caracteres cumules, les "
+                "passages remontes sont coupes et le generateur ne les lit pas"
+            )
+        elif self.retrieval.top_k * per_passage > MAX_CONTEXT_CHARS:
+            out.append(
+                f"top_k={self.retrieval.top_k} x {per_passage} caracteres depasse les "
+                f"{MAX_CONTEXT_CHARS} transmis au generateur : les derniers passages comptent "
+                "dans le recall mais ne sont jamais lus"
             )
         if self.retrieval.rerank != "none" and self.retrieval.fetch_k <= self.retrieval.top_k:
             out.append(

@@ -7,7 +7,6 @@ variable experimentale principale du projet.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from importlib import resources
@@ -157,6 +156,41 @@ def upsert_questions(
     return len(questions)
 
 
+def prune_dataset(
+    conn: psycopg.Connection, dataset_id: int, *, documents: list[str], questions: list[str]
+) -> tuple[int, int]:
+    """Aligne la base sur le jeu recharge. Renvoie (documents, questions) retires.
+
+    Un document retire de la source restait sinon cherchable, et une question
+    supprimee restait posee. Les questions passent en split `retired` au lieu
+    d'etre effacees : les runs passes y tiennent.
+    """
+    docs = conn.execute(
+        "DELETE FROM documents WHERE dataset_id = %s AND NOT external_id = ANY(%s)",
+        (dataset_id, documents),
+    ).rowcount
+    qs = conn.execute(
+        "UPDATE questions SET split = 'retired' "
+        "WHERE dataset_id = %s AND NOT external_id = ANY(%s) AND split <> 'retired'",
+        (dataset_id, questions),
+    ).rowcount
+    return docs, qs
+
+
+def corpus_hash(conn: psycopg.Connection, dataset_id: int) -> str:
+    """Empreinte des documents : change des qu'un texte, un titre ou une
+    metadonnee change."""
+    return conn.execute(
+        """
+        SELECT md5(coalesce(string_agg(
+            md5(external_id || chr(31) || coalesce(title, '') || chr(31) || body
+                || chr(31) || metadata::text), '' ORDER BY external_id), '')) AS h
+        FROM documents WHERE dataset_id = %s
+        """,
+        (dataset_id,),
+    ).fetchone()["h"]
+
+
 def get_or_create_index(
     conn: psycopg.Connection,
     *,
@@ -209,14 +243,22 @@ def insert_chunks(conn: psycopg.Connection, index_id: int, rows: list[dict[str, 
         )
 
 
-def finalize_index(conn: psycopg.Connection, index_id: int, dim: int) -> None:
+def clear_index(conn: psycopg.Connection, index_id: int) -> None:
+    """Vide un index ET le marque non peuple : une reconstruction interrompue
+    ne doit pas passer pour un index complet."""
+    conn.execute("DELETE FROM chunks WHERE index_id = %s", (index_id,))
+    conn.execute("UPDATE corpus_indexes SET n_chunks = 0 WHERE id = %s", (index_id,))
+
+
+def finalize_index(conn: psycopg.Connection, index_id: int, dim: int, corpus: str) -> None:
     conn.execute(
         """
         UPDATE corpus_indexes
-        SET n_chunks = (SELECT count(*) FROM chunks WHERE index_id = %s), dim = %s
+        SET n_chunks = (SELECT count(*) FROM chunks WHERE index_id = %s), dim = %s,
+            corpus_hash = %s
         WHERE id = %s
         """,
-        (index_id, dim, index_id),
+        (index_id, dim, corpus, index_id),
     )
 
 
@@ -247,14 +289,15 @@ def create_run(
     label: str | None,
     git_sha: str | None,
     warnings: list[str],
+    provenance: dict[str, Any],
 ) -> int:
     row = conn.execute(
         """
-        INSERT INTO runs (dataset_id, config_hash, index_id, label, git_sha, warnings)
-        VALUES (%s, %s, %s, %s, %s, %s)
+        INSERT INTO runs (dataset_id, config_hash, index_id, label, git_sha, warnings, provenance)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
         RETURNING id
         """,
-        (dataset_id, config_hash, index_id, label, git_sha, Jsonb(warnings)),
+        (dataset_id, config_hash, index_id, label, git_sha, Jsonb(warnings), Jsonb(provenance)),
     ).fetchone()
     return row["id"]
 
@@ -267,14 +310,17 @@ def finish_run(
     n_questions: int,
     n_failed: int,
     usage: dict[str, Any],
+    models_served: dict[str, list[str]],
 ) -> None:
     conn.execute(
         """
         UPDATE runs
-        SET status = %s, n_questions = %s, n_failed = %s, usage = %s, finished_at = now()
+        SET status = %s, n_questions = %s, n_failed = %s, usage = %s, finished_at = now(),
+            provenance = provenance || %s
         WHERE id = %s
         """,
-        (status, n_questions, n_failed, Jsonb(usage), run_id),
+        (status, n_questions, n_failed, Jsonb(usage),
+         Jsonb({"models_served": models_served}), run_id),
     )
 
 
@@ -356,12 +402,3 @@ def load_predictions(conn: psycopg.Connection, run_id: int) -> list[dict[str, An
         """,
         (run_id,),
     ).fetchall()
-
-
-def json_default(obj: Any) -> Any:
-    """Serialisation tolerante pour les detail JSONB des evaluateurs."""
-    if hasattr(obj, "model_dump"):
-        return obj.model_dump()
-    if hasattr(obj, "__dict__"):
-        return obj.__dict__
-    return json.JSONEncoder().default(obj)

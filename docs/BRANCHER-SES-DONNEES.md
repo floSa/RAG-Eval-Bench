@@ -1,7 +1,6 @@
 # Brancher ses propres données
 
-Ce banc est livré avec MultiHop-RAG en démonstration. Ce document explique comment le
-faire tourner sur **vos** documents et **vos** questions.
+Ce document explique comment faire tourner le banc sur **vos** documents et **vos** questions.
 
 Il y a deux marches, et la seconde est celle qu'on sous-estime :
 
@@ -71,7 +70,7 @@ C'est tout. Rien d'autre dans le projet ne change — `hotpotqa` existe précis�
 prouver que cette abstraction tient sur un format très différent.
 
 ```bash
-uv run ragbench dataset load mon-corpus --sample 200
+uv run ragbench dataset load mon-corpus --sample 200 --test 200
 uv run ragbench run configs/recommended.yml --dataset mon-corpus
 ```
 
@@ -93,21 +92,20 @@ listes vides qui seraient interprétées comme « sans réponse ».
 
 ## 2. Construire la vérité terrain — l'étape qu'on ne peut pas sauter
 
-**C'est ici que tout se joue.** MultiHop-RAG fournit les réponses gold ; vos documents
+**C'est ici que tout se joue.** Un corpus public fournit ses bonnes réponses ; vos documents
 techniques, non. Sans elles, la référence déterministe disparaît et il ne reste que des
-juges LLM, dont la fiabilité n'est pas acquise et doit se mesurer sur votre domaine
-(voir [JUGES.md](JUGES.md#2-calibrer-un-juge)).
+juges LLM, dont la fiabilité doit se mesurer sur votre domaine
+(voir [JUGES.md](JUGES.md#2-éprouver-puis-calibrer-un-juge)).
 
 Brancher ses données sans vérité terrain produit des chiffres, pas des mesures.
 
 ### Combien de questions annoter ?
 
-**50 à 100 suffisent** pour départager deux configurations. Ne visez
-pas 1 000 questions au premier tour — vous n'en aurez pas besoin, et vous abandonnerez.
+Cela dépend du plus petit écart à voir : environ **50 questions pour 20 points, 230 pour
+10 points, 930 pour 5 points** ([le calcul](EVALUER-SANS-SE-TROMPER.md#3-compter-les-questions-nécessaires)).
+Commencer à 50 permet de repérer les gros défauts, pas de départager deux bons réglages.
 
-Les questions non échantillonnées restent en base sous le split
-`pool` exactement pour ce cas : agrandir l'échantillon quand un écart est trop serré
-pour conclure.
+Prévoir deux paquets : un pour régler, un pour conclure (`--sample` et `--test`).
 
 ### Trois façons de s'y prendre, par ordre de qualité
 
@@ -133,8 +131,8 @@ Faire relire 300 questions à un expert est irréaliste. Le protocole efficace :
 2. Votre expert relit **30 items tirés au hasard**.
 3. On calcule le κ de Cohen entre les deux avec le code du banc.
 
-**κ > 0.8** : l'annotation automatique fait foi, vous avez validé 300 questions en en
-relisant 30. **κ < 0.6** : on ne garde rien, et les points de désaccord montrent
+**κ > 0.8** : bon signe, à confirmer. Sur 30 items l'intervalle reste large ; en relire une
+centaine avant de se fier à l'annotation automatique. **κ < 0.6** : on ne garde rien, et les points de désaccord montrent
 exactement où votre domaine est ambigu — c'est souvent l'information la plus utile de
 l'exercice.
 
@@ -153,12 +151,11 @@ reprendre :
 
 | Réglage | Où | Pourquoi |
 |---|---|---|
-| `to_tsvector('english', …)` | [rag/retrieve.py](../src/ragbench/rag/retrieve.py) | La recherche lexicale ne lemmatise pas le français avec le dictionnaire anglais. Remplacer par `'french'`. |
+| `'english'` (3 endroits) | [rag/retrieve.py](../src/ragbench/rag/retrieve.py) et [db.py](../src/ragbench/db.py) | La recherche lexicale ne lemmatise pas le français avec le dictionnaire anglais. Remplacer par `'french'` **aux deux endroits**, puis reconstruire l'index (`ragbench index … --force`). |
 | `chunk_size: 1000` | [configs/recommended.yml](../configs/recommended.yml) | Réglé pour des articles de presse. Une documentation technique très structurée demande souvent des chunks plus petits. |
 | `header_fields` | idem | `[title, source, published_at]` correspond à de la presse. Mettez vos propres champs : version, service, référence. Ce réglage pèse sur la justesse : ne le négligez pas. |
 
-Le modèle d'embedding `nomic-embed-text` est multilingue, il n'a pas besoin d'être
-changé pour du français.
+Le modèle d'embedding `embed` (bge-m3) est multilingue : rien à changer pour du français.
 
 ---
 
@@ -168,8 +165,8 @@ changé pour du français.
 # 1. Le service LLM et la base répondent
 uv run ragbench doctor
 
-# 2. Charger votre corpus (échantillon stratifié de 200 questions)
-uv run ragbench dataset load mon-corpus --sample 200
+# 2. Charger votre corpus : 200 questions pour régler, 200 pour conclure
+uv run ragbench dataset load mon-corpus --sample 200 --test 200
 
 # 3. Une première campagne avec la configuration recommandée
 uv run ragbench run configs/recommended.yml --dataset mon-corpus
@@ -181,40 +178,20 @@ uv run ragbench eval run <run_id>
 uv run ragbench calibrate <run_id>
 
 # 6. Comparer deux configurations, avec test statistique
-uv run ragbench compare <run_A> <run_B>
+uv run ragbench compare <run_A> <run_B> --metric native.answer/contains
 
 # 7. Le tableau de bord
 uv run streamlit run src/ragbench/ui/app.py
 ```
 
-**L'étape 5 n'est pas optionnelle.** Elle vous dit si les juges LLM sont utilisables sur
-*votre* domaine. Un juge qui obtient κ < 0,4 chez vous ne doit pas servir à trancher,
-quelles que soient ses performances ailleurs.
+L'étape 5 dit si un juge est utilisable sur *votre* domaine. Les pièges de lecture sont dans
+[EVALUER-SANS-SE-TROMPER.md](EVALUER-SANS-SE-TROMPER.md).
 
 ---
 
-## 5. Trois pièges à éviter
+## 5. Et si mes données sont confidentielles ?
 
-**Ne comparez jamais deux moyennes à l'œil.** Utilisez `ragbench compare`, qui produit un
-intervalle de confiance et un test apparié. Un écart de 2 points sur 200 questions n'est
-pas un écart.
-
-**Le facteur limitant est souvent le retrieval, pas le modèle.** Quand les passages
-remontés ne contiennent pas tous les faits nécessaires, le générateur ne peut pas bien
-répondre, et s'abstient parfois à raison. Avant de changer de modèle, regardez
-`nugget_full_coverage`.
-
-**Fidélité n'est pas justesse.** Une réponse peut être irréprochable vis-à-vis des
-passages fournis et fausse, parce que le mauvais passage a été remonté. Publiez toujours
-les deux, jamais l'une pour l'autre.
-
----
-
-## 6. Et si mes données sont confidentielles ?
-
-Le banc est **100 % on-premise** : Postgres en local, inférence via le service Ollama
+Le banc est **100 % on-premise** : Postgres en local, inférence via le service LLM
 central, aucun appel sortant. Vos documents ne quittent pas votre machine.
 
-Une seule exception existe, documentée sur la branche `main` : une mesure d'étalonnage
-par un très grand modèle externe, faite **une fois, sur un corpus public**. Ne la
-rejouez pas sur des données sensibles.
+Ne faites pas juger vos réponses par un modèle externe si vos données sont sensibles.

@@ -8,7 +8,6 @@ import pytest
 from ragbench.stats import (
     bootstrap_ci,
     cohen_kappa,
-    mcnemar,
     paired_bootstrap,
     required_n,
 )
@@ -72,25 +71,6 @@ class TestPairedBootstrap:
             paired_bootstrap([1.0], [1.0, 2.0])
 
 
-class TestMcNemar:
-    def test_domination_totale(self):
-        b_wins, a_wins, p = mcnemar([0.0] * 20, [1.0] * 20)
-        assert (b_wins, a_wins) == (20, 0)
-        assert p < 0.001
-
-    def test_accord_parfait_non_concluant(self):
-        """Aucune discordance : le test ne peut rien dire, et doit le dire
-        plutot que de renvoyer un p trompeur."""
-        b_wins, a_wins, p = mcnemar([1.0] * 30, [1.0] * 30)
-        assert (b_wins, a_wins, p) == (0, 0, 1.0)
-
-    def test_discordances_equilibrees(self):
-        a = [1.0] * 5 + [0.0] * 5
-        b = [0.0] * 5 + [1.0] * 5
-        _, _, p = mcnemar(a, b)
-        assert p == pytest.approx(1.0)
-
-
 class TestCohenKappa:
     def test_accord_parfait_avec_variete(self):
         assert cohen_kappa([1, 0, 1, 0, 1], [1, 0, 1, 0, 1]) == pytest.approx(1.0)
@@ -117,42 +97,74 @@ class TestRequiredN:
         assert required_n(0.05) > required_n(0.20)
 
     def test_ordre_de_grandeur_plausible(self):
-        """Detecter 10 points d'ecart autour de 50 % doit demander quelques
-        centaines de questions — le repere qui justifie n=200."""
-        assert 100 < required_n(0.10) < 1000
+        """Ecart de 10 points, 25 % de questions en desaccord : 189 questions.
+        Verifie par simulation : a n = 200, l'ecart est vu 8 fois sur 10."""
+        assert required_n(0.10, discordance=0.25) == 189
+        import random
+
+        rng = random.Random(3)
+        vus = 0
+        for _ in range(150):
+            tirages = [rng.random() for _ in range(200)]
+            a = [float(0.175 <= u < 0.25) for u in tirages]
+            b = [float(u < 0.175) for u in tirages]
+            vus += paired_bootstrap(a, b, n_boot=300).outcome() == "B meilleur"
+        assert 0.7 < vus / 150 < 0.92
 
 
-class TestZoneLimite:
-    """L'intervalle vient d'un bootstrap, la p-value d'un test de
-    permutation : deux procedures differentes qui peuvent diverger juste au
-    seuil. C'est precisement la zone ou l'on prend les mauvaises decisions
-    avec assurance, donc elle doit etre nommee."""
+def binaires(n, b_seul=0, a_seul=0):
+    """n questions binaires : b_seul reussies par B seulement, a_seul par A."""
+    pareilles = n - b_seul - a_seul
+    a = [0.0] * b_seul + [1.0] * a_seul + [float(i % 2) for i in range(pareilles)]
+    b = [1.0] * b_seul + [0.0] * a_seul + [float(i % 2) for i in range(pareilles)]
+    return a, b
 
-    def test_accord_franc_non_limite(self):
-        res = paired_bootstrap([0.0] * 100, [1.0] * 100, n_boot=1000)
-        assert res.significant
-        assert not res.borderline
 
-    def test_absence_d_effet_non_limite(self):
-        vals = [0.0, 1.0] * 50
-        res = paired_bootstrap(vals, vals, n_boot=1000)
-        assert not res.significant
-        assert not res.borderline
+class TestConclusion:
+    """Le mot que lit l'utilisateur, sur des cas dont on connait la reponse."""
 
-    def test_desaccord_detecte(self):
-        """borderline vaut True des que les deux criteres divergent, quel
-        que soit le sens du desaccord."""
-        from ragbench.stats import Comparison
+    def conclure(self, *cas, **kw):
+        return paired_bootstrap(*binaires(*cas), n_boot=2000).outcome(**kw)
 
-        c = Comparison(
-            mean_a=0.5, mean_b=0.55, delta=0.05,
-            ci_low=0.001, ci_high=0.099,   # exclut zero
-            p_value=0.063,                  # mais p > 0.05
-            n_pairs=177, n_better=40, n_worse=30, n_tied=107,
-        )
-        assert c.significant
-        assert c.borderline
-        assert "LIMITE" in c.verdict()
+    def test_les_cinq_conclusions(self):
+        assert self.conclure(200, 40, 5) == "B meilleur"
+        assert self.conclure(200, 5, 40) == "B moins bon"
+        assert self.conclure(200, 3, 3) == "equivalents"
+        assert self.conclure(40, 5, 3) == "indecis"
+        assert self.conclure(2000, 40, 10) == "negligeable"
+
+    def test_peu_de_questions_identiques_ne_prouvent_rien(self):
+        """20 questions, 20 egalites : l'intervalle vaut [0, 0], mais une
+        difference sur 1 question sur 10 passerait inapercue."""
+        assert self.conclure(20) == "indecis"
+        assert self.conclure(60) == "equivalents"
+
+    def test_metrique_ou_moins_c_est_mieux(self):
+        """L'interface annoncait « meilleur » pour plus de fausses abstentions."""
+        assert self.conclure(200, 40, 5, higher_is_better=False) == "B moins bon"
+
+    def test_ecart_qui_ne_survit_pas_a_holm(self):
+        assert self.conclure(200, 40, 5, p_adjusted=0.2) == "a la limite"
+
+    def test_faux_gagnants_sous_5_pourcent(self):
+        """Deux configurations de meme niveau, 300 comparaisons simulees."""
+        import random
+
+        rng = random.Random(7)
+        gagnants = 0
+        for _ in range(300):
+            a = [float(rng.random() < 0.5) for _ in range(60)]
+            b = [x if rng.random() < 0.7 else float(rng.random() < 0.5) for x in a]
+            res = paired_bootstrap(a, b, n_boot=300)
+            gagnants += res.outcome() in ("B meilleur", "B moins bon")
+        assert gagnants / 300 < 0.07
+
+
+def test_egalites_au_dix_septieme_chiffre():
+    """Ecarts de +1/3, +1/3, -1/3 : tout tirage de signes est au moins aussi
+    extreme, donc p = 1. Les arrondis en faisaient manquer la moitie."""
+    res = paired_bootstrap([2 / 3, 1 / 3, 2 / 3], [1.0, 2 / 3, 1 / 3], n_boot=1000)
+    assert res.p_value == 1
 
 
 class TestHolm:
@@ -174,3 +186,19 @@ class TestHolm:
         from ragbench.stats import holm
 
         assert holm([0.03]) == [0.03]
+
+
+class TestIntervalleDuKappa:
+    def test_large_sur_un_petit_echantillon(self):
+        """Le meilleur juge publie valait 0,458 sur 48 reponses : l'intervalle
+        couvre « faible » comme « substantiel »."""
+        import math
+
+        from ragbench.stats import cohen_kappa, kappa_interval
+
+        ref = [1] * 16 + [0] * 32
+        juge = [1] * 10 + [0] * 6 + [1] * 6 + [0] * 26
+        low, high = kappa_interval(ref, juge)
+        assert low < cohen_kappa(ref, juge) < high
+        assert high - low > 0.4
+        assert math.isnan(kappa_interval([1] * 10, [1] * 10)[0])

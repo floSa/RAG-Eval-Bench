@@ -70,18 +70,31 @@ async def ensure_index(
     )
     conn.commit()
 
+    corpus = db.corpus_hash(conn, dataset_id)
     if populated and not force:
         row = conn.execute(
-            "SELECT n_chunks, dim FROM corpus_indexes WHERE id = %s", (index_id,)
+            "SELECT n_chunks, dim, corpus_hash FROM corpus_indexes WHERE id = %s", (index_id,)
         ).fetchone()
+        if row["corpus_hash"] is None:
+            # Index anterieur a l'empreinte : on le suppose a jour, et il est
+            # surveille a partir de maintenant.
+            conn.execute(
+                "UPDATE corpus_indexes SET corpus_hash = %s WHERE id = %s", (corpus, index_id)
+            )
+            conn.commit()
+        elif row["corpus_hash"] != corpus:
+            raise ValueError(
+                "les documents ont change depuis la construction de cet index : la campagne "
+                "chercherait dans les anciens passages.\n"
+                "  Reconstruire : ragbench index <config> --dataset <nom> --force"
+            )
         n_docs = conn.execute(
             "SELECT count(*) AS n FROM documents WHERE dataset_id = %s", (dataset_id,)
         ).fetchone()["n"]
         return IndexReport(index_id, index_hash, True, n_docs, row["n_chunks"], row["dim"])
 
-    if force:
-        conn.execute("DELETE FROM chunks WHERE index_id = %s", (index_id,))
-        conn.commit()
+    db.clear_index(conn, index_id)
+    conn.commit()
 
     documents = conn.execute(
         "SELECT id, external_id, title, body, metadata FROM documents "
@@ -91,9 +104,8 @@ async def ensure_index(
 
     dim: int | None = None
     total_chunks = 0
-    # Traitement par lots de documents : garde la memoire bornee et rend
-    # une ingestion interrompue reprenable (les chunks deja ecrits sont
-    # commites).
+    # Traitement par lots de documents : garde la memoire bornee. L'index n'est
+    # declare peuple qu'a la fin ; interrompu, il est refait depuis le debut.
     batch_size = 25
 
     for start in range(0, len(documents), batch_size):
@@ -134,7 +146,7 @@ async def ensure_index(
         if progress is not None:
             progress(min(start + batch_size, len(documents)), len(documents), total_chunks)
 
-    db.finalize_index(conn, index_id, dim or 0)
+    db.finalize_index(conn, index_id, dim or 0, corpus)
     conn.commit()
 
     return IndexReport(index_id, index_hash, False, len(documents), total_chunks, dim)

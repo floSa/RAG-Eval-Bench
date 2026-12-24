@@ -18,6 +18,13 @@ ne casse pas le banc.
 """
 
 # --- natifs : aucune dependance externe, toujours disponibles -----------
+import os
+
+# Ragas et DeepEval envoient par defaut des statistiques d'usage a leur editeur
+# (t.explodinggradients.com, us.i.posthog.com). A regler AVANT leur import.
+os.environ["RAGAS_DO_NOT_TRACK"] = "true"
+os.environ["DEEPEVAL_TELEMETRY_OPT_OUT"] = "1"
+
 from . import (
     native_answer,  # noqa: F401
     native_claims,  # noqa: F401

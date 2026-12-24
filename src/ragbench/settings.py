@@ -14,6 +14,23 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from pathlib import Path
+
+
+def _load_dotenv() -> None:
+    """Charge `.env` (racine du depot) sans ecraser l'environnement existant."""
+    path = Path(__file__).resolve().parents[2] / ".env"
+    if not path.is_file():
+        return
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
+
+
+_load_dotenv()
 
 
 def _env(name: str, default: str) -> str:
@@ -30,16 +47,21 @@ class Settings:
     db_name: str = field(default_factory=lambda: _env("DB_NAME", "ragbench"))
 
     # --- Serveur d'inference --------------------------------------------
-    # Une seule URL, OpenAI-compatible. Ollama expose /v1 nativement, vLLM
-    # aussi : basculer de l'un a l'autre ne demande que de changer cette
-    # variable, et devient donc une variable experimentale mesurable.
+    # Une seule URL, OpenAI-compatible : le service LLM central (LiteLLM,
+    # http://127.0.0.1:8080/v1 depuis l'hote, http://llm-central:8080/v1 dans
+    # llm-net). Cle obligatoire (cle propre, cle.sh creer) dans .env.
     llm_base_url: str = field(
-        default_factory=lambda: _env("LLM_BASE_URL", "http://localhost:11434/v1")
+        default_factory=lambda: _env("LLM_BASE_URL", "http://127.0.0.1:8080/v1")
     )
-    llm_api_key: str = field(default_factory=lambda: _env("LLM_API_KEY", "ollama"))
+    # Jamais vide : le client OpenAI refuse de se construire sans cle, et
+    # `doctor` plantait au lieu de dire que la cle manque. Un serveur local
+    # sans authentification ignore cette valeur.
+    llm_api_key: str = field(
+        default_factory=lambda: _env("LLM_API_KEY", "") or "LLM_API_KEY-absente"
+    )
 
-    # Nombre d'appels LLM simultanes. A aligner sur OLLAMA_NUM_PARALLEL cote
-    # llm-service : demander plus ne fait que remplir la file d'attente.
+    # Nombre d'appels LLM simultanes. Demander plus que ce que le service
+    # central absorbe ne fait que remplir sa file d'attente.
     llm_concurrency: int = field(default_factory=lambda: int(_env("LLM_CONCURRENCY", "4")))
     llm_timeout_s: float = field(default_factory=lambda: float(_env("LLM_TIMEOUT_S", "180")))
     llm_max_retries: int = field(default_factory=lambda: int(_env("LLM_MAX_RETRIES", "3")))
@@ -56,6 +78,11 @@ class Settings:
             f"postgresql://{self.db_user}:{self.db_password}"
             f"@{self.db_host}:{self.db_port}/{self.db_name}"
         )
+
+    @property
+    def safe_dsn(self) -> str:
+        """DSN affichable : sans le mot de passe."""
+        return f"postgresql://{self.db_user}:***@{self.db_host}:{self.db_port}/{self.db_name}"
 
     @property
     def admin_dsn(self) -> str:

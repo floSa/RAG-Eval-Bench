@@ -110,6 +110,8 @@ async def evaluate_run(
                 )
                 continue
 
+            if "judge" in evaluator.requires or ctx.options.get("nugget_mode") == "judge":
+                await llm.require(cfg.models.judge)
             scores = await evaluator.evaluate(ctx)
 
             # Quand un juge est impose, il entre dans le NOM de l'evaluateur
@@ -117,9 +119,24 @@ async def evaluate_run(
             # la premiere (la table scores est unique sur run/question/
             # evaluateur/metrique) — et on perdrait precisement l'information
             # qu'on cherchait : leur desaccord.
-            stored_name = f"{name}@{judge_override}" if judge_override else name
+            #
+            # Meme raison pour les pepites jugees par un LLM : sous leur nom
+            # d'origine elles ecraseraient la mesure lexicale.
+            judge = judge_override or (
+                cfg.models.judge
+                if name == "native.nuggets" and ctx.options.get("nugget_mode") == "judge"
+                else None
+            )
+            stored_name = f"{name}@{judge}" if judge else name
 
             with db.connect(settings) as conn:
+                # Les notes d'un passage precedent (autre seuil, plus de
+                # questions) sont retirees dans la meme transaction : sinon la
+                # moyenne melangerait deux reglages.
+                conn.execute(
+                    "DELETE FROM scores WHERE run_id = %s AND evaluator = %s AND metric = ANY(%s)",
+                    (run_id, stored_name, sorted({s.metric for s in scores})),
+                )
                 db.insert_scores(
                     conn,
                     run_id,

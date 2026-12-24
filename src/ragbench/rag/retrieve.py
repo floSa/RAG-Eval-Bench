@@ -75,6 +75,8 @@ def _dense(
     # L'operateur <=> de pgvector est une distance cosinus, donc plus petit
     # = plus proche ; on renvoie une similarite pour rester homogene avec
     # les autres scorers, ou plus grand = meilleur.
+    # c.id departage les ex aequo : sinon PostgreSQL les rend dans un ordre
+    # libre, et deux runs identiques n'ont pas les memes passages.
     rows = conn.execute(
         """
         SELECT c.id, c.document_id, d.external_id, c.text,
@@ -82,7 +84,7 @@ def _dense(
         FROM chunks c
         JOIN documents d ON d.id = c.document_id
         WHERE c.index_id = %s
-        ORDER BY c.embedding <=> %s::vector
+        ORDER BY c.embedding <=> %s::vector, c.id
         LIMIT %s
         """,
         (embedding, index_id, embedding, k),
@@ -127,7 +129,7 @@ def _lexical(conn: psycopg.Connection, index_id: int, query: str, k: int) -> lis
         JOIN documents d ON d.id = c.document_id
         CROSS JOIN q
         WHERE c.index_id = %s AND c.tsv @@ q.tsq
-        ORDER BY score DESC
+        ORDER BY score DESC, c.id
         LIMIT %s
         """,
         (query, index_id, k),

@@ -32,13 +32,22 @@ Vocabulaire : [GLOSSAIRE.md](GLOSSAIRE.md). Métriques et statistique :
 
 ---
 
-## 2. Calibrer un juge
+## 2. Éprouver, puis calibrer un juge
+
+**D'abord l'épreuve**, sans données ni annotation : 72 réponses inventées, justes, partielles
+ou fausses, dont la note est connue. Un juge qui échoue ici n'ira pas plus loin.
+
+```bash
+uv run python scripts/epreuve_du_juge.py --juge <modele>
+```
+
+**Puis la calibration**, sur vos réponses.
 
 Principe : comparer le juge à une référence déterministe sur les mêmes réponses.
 
 ```bash
-ragbench eval run <run_id> -e native.claims -o judge=<modele> -o max_samples=60
-ragbench calibrate <run_id>
+uv run ragbench eval run <run_id> -e native.claims -o judge=<modele> -o max_samples=60
+uv run ragbench calibrate <run_id>
 ```
 
 - La référence par défaut est `native.answer/contains`. Elle exige des **réponses de
@@ -60,8 +69,8 @@ Lecture du κ de Cohen :
 - Un juge à κ proche de 0 n'est pas meilleur que le hasard, quelle que soit sa taille.
 - L'accord brut seul est trompeur : si 80 % des réponses sont fausses, un juge qui répond
   toujours « fausse » atteint 80 % d'accord et un κ de 0.
-- Avec peu d'items (moins de 30 à 50), le κ est instable. L'intervalle compte autant que
-  la valeur.
+- `calibrate` affiche l'intervalle du κ. Sur 30 réponses, un κ de 0,6 peut valoir 0,3 ou
+  0,9 : prévoir une centaine de réponses.
 
 ---
 
@@ -95,10 +104,8 @@ La taille ne garantit pas la qualité. Elle se mesure.
 sous forme abrégée est comptée fausse (par exemple « Bankman-Fried » contre
 « Sam Bankman-Fried »).
 
-- Les valeurs de `contains` sont des **bornes basses** de la justesse réelle.
 - Les **comparaisons** restent valides : le biais s'applique aux deux configurations et
   s'annule dans l'écart apparié.
-- Lire « la justesse vaut au moins X », pas « la justesse vaut X ».
 - Des réponses de référence **courtes** réduisent ce défaut.
 
 ---
@@ -114,13 +121,11 @@ La référence porte sur la **justesse**. Elle ne valide pas un juge de **fidél
 
 Pour valider un juge de fidélité, une annotation humaine est nécessaire :
 
-1. Tirer au hasard une trentaine de réponses non abstenues.
+1. Tirer au hasard une centaine de réponses non abstenues.
 2. Les juger à la main, avec les passages remontés **intégraux** sous les yeux. Critère :
    chaque affirmation est-elle soutenue par les passages ?
 3. Saisir les verdicts dans l'onglet **Annotation** du tableau de bord.
-4. Lire le κ entre l'humain et le juge.
-
-Le script [annotation_fidelite.py](../scripts/annotation_fidelite.py) donne le patron.
+4. Lire le κ entre la personne et le juge : `ragbench calibrate <run_id> --reference human`.
 
 Une réponse fausse mais fidèle indique un problème de **recherche**, pas de génération :
 avant de changer de modèle, vérifier `nugget_full_coverage`.

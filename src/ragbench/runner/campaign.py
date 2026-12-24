@@ -30,12 +30,21 @@ import psycopg
 
 from .. import db
 from ..config import PipelineConfig
+from ..evaluators.base import is_outage
 from ..llm import LLMClient
 from ..rag import pipeline
+from ..rag.generate import PROMPT_VERSION
 from ..rag.ingest import ensure_index
 from ..settings import Settings
 from ..settings import settings as default_settings
 from .simulated_user import load_document_meta, simulated_user
+
+
+# Au-dela, les questions restantes ne sont plus un echantillon du jeu : une
+# panne ne tombe pas au hasard (elle coupe la fin de la campagne, ou les
+# questions longues). Le run est « failed » et sort des classements. Une reponse
+# vide due aux reglages n'est pas une panne : elle compte contre la config.
+MAX_FAILURE_RATE = 0.05
 
 
 @dataclass
@@ -96,6 +105,7 @@ async def run_campaign(
     started = time.perf_counter()
 
     async with LLMClient(settings) as llm:
+        await llm.require(*cfg.models_needed())
         # --- preparation (connexion unique, sequentiel) ------------------
         with db.connect(settings) as conn:
             dataset = db.get_dataset(conn, dataset_name)
@@ -108,6 +118,10 @@ async def run_campaign(
             index = await ensure_index(
                 conn, llm, cfg, dataset_id=dataset_id, progress=on_index_progress
             )
+
+            questions = load_questions(conn, dataset_id, split=split, limit=limit)
+            if not questions:
+                raise ValueError(f"aucune question dans le split '{split}' de {dataset_name}")
 
             db.upsert_config(
                 conn,
@@ -125,8 +139,12 @@ async def run_campaign(
                 label=label or cfg.name,
                 git_sha=git_sha(),
                 warnings=warnings,
+                provenance={
+                    "corpus_hash": db.corpus_hash(conn, dataset_id),
+                    "split": split,
+                    "prompt_version": PROMPT_VERSION,
+                },
             )
-            questions = load_questions(conn, dataset_id, split=split, limit=limit)
             meta = (
                 load_document_meta(
                     conn,
@@ -149,11 +167,12 @@ async def run_campaign(
 
         done = 0
         failed = 0
+        outages = 0
         lock = asyncio.Lock()
         n_workers = max(1, min(settings.llm_concurrency, len(questions)))
 
         async def worker() -> None:
-            nonlocal done, failed
+            nonlocal done, failed, outages
             buffer: list[dict[str, Any]] = []
             with db.connect(settings) as wconn:
                 while True:
@@ -193,6 +212,7 @@ async def run_campaign(
                     if row.get("error"):
                         async with lock:
                             failed += 1
+                            outages += is_outage(row)
 
                     if len(buffer) >= 10:
                         db.insert_predictions(wconn, run_id, buffer)
@@ -213,10 +233,11 @@ async def run_campaign(
         with db.connect(settings) as conn:
             db.finish_run(
                 conn, run_id,
-                status="completed",
+                status="failed" if outages > MAX_FAILURE_RATE * len(questions) else "completed",
                 n_questions=len(questions),
                 n_failed=failed,
                 usage=llm.usage.as_dict(),
+                models_served={k: sorted(v) for k, v in llm.served.items()},
             )
             conn.commit()
 

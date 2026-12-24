@@ -10,6 +10,20 @@ from . import (
     hotpotqa,  # noqa: F401
     multihop_rag,  # noqa: F401
 )
-from .base import LoadedDataset, available, get_loader, register, stratified_sample
+from .base import (
+    LoadedDataset,
+    available,
+    get_loader,
+    register,
+    split_questions,
+    stratified_sample,
+)
 
-__all__ = ["LoadedDataset", "available", "get_loader", "register", "stratified_sample"]
+__all__ = [
+    "LoadedDataset",
+    "available",
+    "get_loader",
+    "register",
+    "split_questions",
+    "stratified_sample",
+]

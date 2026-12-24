@@ -8,8 +8,8 @@ d'un onglet de navigateur ouvert.
 from __future__ import annotations
 
 import asyncio
-import math
 import json
+import math
 from pathlib import Path
 
 import typer
@@ -19,12 +19,15 @@ from rich.progress import BarColumn, Progress, TextColumn, TimeElapsedColumn
 from rich.table import Table
 
 from . import datasets as ds
-from . import db, evaluators, runner
+from . import db, evaluators, runner, stats
 from .config import PipelineConfig
 from .llm import LLMClient, probe
 from .settings import settings
 
-app = typer.Typer(help="Banc d'evaluation RAG on-premise", no_args_is_help=True)
+app = typer.Typer(
+    help="Banc d'evaluation RAG on-premise", no_args_is_help=True,
+    pretty_exceptions_enable=False,  # voir main()
+)
 db_app = typer.Typer(help="Base de donnees", no_args_is_help=True)
 config_app = typer.Typer(help="Configurations de pipeline", no_args_is_help=True)
 dataset_app = typer.Typer(help="Corpus et jeux de questions", no_args_is_help=True)
@@ -48,6 +51,7 @@ def doctor() -> None:
     modele manque coute une heure de GPU.
     """
     table = Table("Composant", "Etat", "Detail")
+    base_ok = True
 
     try:
         with db.connect() as conn:
@@ -62,7 +66,8 @@ def doctor() -> None:
             "extension vector" + ("" if has_vector else " — lancer `ragbench db init`"),
         )
     except Exception as exc:  # noqa: BLE001
-        table.add_row("postgres", "[red]ko[/]", f"{settings.dsn} — {exc}")
+        base_ok = False
+        table.add_row("postgres", "[red]ko[/]", f"{settings.safe_dsn} — {exc}")
 
     result = asyncio.run(probe())
     if result["ok"]:
@@ -73,6 +78,8 @@ def doctor() -> None:
         table.add_row("inference", "[red]ko[/]", f"{result['base_url']} — {result['error']}")
 
     console.print(table)
+    if not (base_ok and result["ok"]):
+        raise typer.Exit(1)
 
 
 @db_app.command("init")
@@ -164,6 +171,11 @@ def dataset_load(
         help="Taille de l'echantillon d'evaluation (0 = tout). Stratifie par type "
              "de question et deterministe : toutes les configs voient les memes questions.",
     ),
+    test: int = typer.Option(
+        0,
+        help="Questions mises de cote pour le verdict final (`run --split test`), "
+             "a ne pas regarder pendant les reglages.",
+    ),
     seed: int = typer.Option(42, help="Graine de l'echantillonnage."),
     raw_dir: Path = typer.Option(RAW_DIR, help="Dossier des fichiers bruts telecharges."),
 ) -> None:
@@ -179,17 +191,24 @@ def dataset_load(
             f"  [yellow]{loaded.metadata['orphan_evidence']} evidence(s) hors corpus, ignorees[/]"
         )
 
-    questions = loaded.questions
-    if sample:
-        kept = ds.stratified_sample(questions, sample, seed=seed)
-        kept_ids = {q["external_id"] for q in kept}
-        # Les questions non retenues restent en base avec split='pool' :
-        # elles servent a agrandir l'echantillon plus tard sans recharger,
-        # et a verifier a posteriori que l'echantillon est representatif.
-        for q in questions:
-            q["split"] = "eval" if q["external_id"] in kept_ids else "pool"
-        console.print(f"  [cyan]echantillon eval : {len(kept)} questions (seed={seed})[/]")
+    if problems := loaded.problems():
+        for problem in problems:
+            console.print(f"  [red]{escape(problem)}[/]")
+        console.print("[red]rien n'a ete charge : corriger la source d'abord[/]")
+        raise typer.Exit(1)
 
+    questions = loaded.questions
+    if test and not sample:
+        raise typer.BadParameter("--test demande --sample : il faut deux paquets separes")
+    if sample:
+        ds.split_questions(questions, sample=sample, test=test, seed=seed)
+        counts = {s: sum(q["split"] == s for q in questions) for s in ("eval", "test", "pool")}
+        console.print(
+            f"  [cyan]{counts['eval']} questions pour regler (eval), {counts['test']} pour le "
+            f"verdict (test), {counts['pool']} en reserve (pool), graine {seed}[/]"
+        )
+
+    db.migrate()
     with db.connect() as conn:
         dataset_id = db.upsert_dataset(
             conn,
@@ -200,7 +219,17 @@ def dataset_load(
         )
         db.upsert_documents(conn, dataset_id, loaded.documents)
         db.upsert_questions(conn, dataset_id, questions)
+        gone_docs, gone_questions = db.prune_dataset(
+            conn, dataset_id,
+            documents=[d["external_id"] for d in loaded.documents],
+            questions=[q["external_id"] for q in questions],
+        )
         conn.commit()
+    if gone_docs or gone_questions:
+        console.print(
+            f"  [yellow]absents de la source : {gone_docs} document(s) retire(s), "
+            f"{gone_questions} question(s) mise(s) de cote[/]"
+        )
     console.print("[green]charge[/]")
 
 
@@ -218,7 +247,8 @@ def index_build(
     """Construit l'index de corpus d'une config (chunking + embeddings)."""
     from .rag.ingest import ensure_index
 
-    cfg = PipelineConfig.from_yaml(config)
+    cfg = load_config_spec(config)
+    db.migrate()
 
     async def _build(llm: LLMClient, conn) -> object:
         row = db.get_dataset(conn, dataset)
@@ -273,6 +303,8 @@ def run_cmd(
     configs = (
         PipelineConfig.matrix_from_yaml(config) if matrix else [load_config_spec(config)]
     )
+
+    db.migrate()
 
     async def _run() -> None:
         for cfg in configs:
@@ -345,6 +377,7 @@ def diagnose_recall_curve(
     """
     from .runner.diagnose import recall_curve
 
+    db.migrate()
     cfg = load_config_spec(config)
     try:
         k_values = [int(k) for k in ks.split(",") if k.strip()]
@@ -426,6 +459,7 @@ def diagnose_compare(
     """
     from .runner.diagnose import compare_curves, recall_curve
 
+    db.migrate()
     try:
         k_values = [int(k) for k in ks.split(",") if k.strip()]
     except ValueError as exc:
@@ -641,9 +675,16 @@ def show_run(run_id: int) -> None:
 def compare_runs(
     run_a: int,
     run_b: int,
-    metric: str = typer.Option("", help="Une seule metrique, format evaluateur/metrique."),
+    metric: str = typer.Option(
+        "", help="Une seule metrique, format evaluateur/metrique. A choisir AVANT de "
+                 "regarder les resultats : c'est ce qui dispense de corriger la p-value."),
+    margin: float = typer.Option(
+        0.05, "--marge", help="Ecart juge sans importance pratique."),
 ) -> None:
     """Compare deux runs par test apparie sur les memes questions."""
+    for warning in runner.comparability_warnings(run_a, run_b):
+        console.print(f"[yellow]! {escape(warning)}[/]")
+
     if metric:
         evaluator, _, name = metric.partition("/")
         results = [runner.compare(run_a, run_b, evaluator=evaluator, metric=name)]
@@ -654,19 +695,16 @@ def compare_runs(
         console.print("[yellow]aucune metrique commune aux deux runs[/]")
         return
 
-    table = Table("Metrique", "A", "B", "Ecart", "IC 95 % de l'ecart", "p", "n", "Verdict")
-    n_significant = 0
-    n_borderline = 0
+    table = Table(
+        "Metrique", "A", "B", "Ecart B-A", "IC 95 % de l'ecart", "p", "p Holm", "n",
+        "Ecart visible", "Conclusion",
+    )
+    colours = {"B meilleur": "green", "B moins bon": "red", "a la limite": "yellow"}
+    seen = []
     for res in results:
         c = res.comparison
-        if c.borderline:
-            n_borderline += 1
-            verdict = "[yellow]limite[/]"
-        elif c.significant:
-            n_significant += 1
-            verdict = "[green]oui[/]"
-        else:
-            verdict = "[dim]non[/]"
+        outcome = res.outcome(margin)
+        seen.append(outcome)
         table.add_row(
             escape(f"{res.evaluator}/{res.metric}"),
             f"{c.mean_a:.4f}",
@@ -674,21 +712,20 @@ def compare_runs(
             f"{c.delta:+.4f}",
             f"[{c.ci_low:+.4f}, {c.ci_high:+.4f}]",
             f"{c.p_value:.3f}",
+            f"{res.p_adjusted:.3f}",
             str(c.n_pairs),
-            verdict,
+            f"{c.detectable:.3f}",
+            f"[{colours.get(outcome, 'dim')}]{outcome}[/]",
         )
     console.print(table)
+    for outcome, meaning in stats.OUTCOMES.items():
+        if outcome in seen:
+            console.print(f"[dim]{outcome} : {meaning} (marge ± {margin:g})[/]"
+                          if "marge" in meaning else f"[dim]{outcome} : {meaning}[/]")
     console.print(
-        f"[dim]{n_significant}/{len(results)} ecarts concluants. "
-        f"Avec {len(results)} comparaisons a 5 %, environ "
-        f"{len(results) * 0.05:.1f} faux positif(s) sont attendus par hasard.[/]"
+        "[dim]Ecart visible : le plus petit ecart que ce nombre de questions laisse voir "
+        "8 fois sur 10.[/]"
     )
-    if n_borderline:
-        console.print(
-            f"[yellow]{n_borderline} ecart(s) « limite » : l'intervalle de confiance "
-            f"et la p-value ne concordent pas. A reproduire sur un echantillon plus "
-            f"grand avant d'en tirer une decision.[/]"
-        )
 
     dropped = max((r.n_dropped_a + r.n_dropped_b) for r in results)
     if dropped:
@@ -754,7 +791,8 @@ def calibrate_cmd(
     run_id: int,
     reference: str = typer.Option(
         "native.answer/contains",
-        help="Metrique servant de reference. Doit etre deterministe.",
+        help="Metrique deterministe servant de reference, ou `human` pour les "
+             "annotations saisies dans le tableau de bord.",
     ),
 ) -> None:
     """Confronte chaque juge a une reference deterministe.
@@ -768,7 +806,8 @@ def calibrate_cmd(
     valider un juge de fidelite, l'annotation humaine reste necessaire.
     """
     evaluator, _, metric = reference.partition("/")
-    results = runner.calibrate(run_id, reference=(evaluator, metric))
+    human = reference == "human"
+    results = runner.calibrate(run_id, reference=runner.HUMAN if human else (evaluator, metric))
 
     if not results:
         console.print(
@@ -779,13 +818,14 @@ def calibrate_cmd(
 
     # Colonne du nom sans repli : un nom de juge coupe sur cinq lignes rend
     # le tableau illisible, et c'est la colonne qu'on lit en premier.
-    table = Table("Juge / metrique", "kappa", "Accord", "Genereux", "Severe", "n")
+    table = Table("Juge / metrique", "kappa", "IC 95 %", "Accord", "Genereux", "Severe", "n")
     table.columns[0].no_wrap = True
     for res in results:
         kappa = "[dim]indefini[/]" if math.isnan(res.kappa) else f"{res.kappa:+.3f}"
         table.add_row(
             escape(f"{res.evaluator}/{res.metric}"),
             kappa,
+            "—" if math.isnan(res.kappa) else f"[{res.kappa_low:+.2f}, {res.kappa_high:+.2f}]",
             f"{res.raw_agreement:.3f}",
             f"{res.false_positive_rate:.3f}",
             f"{res.false_negative_rate:.3f}",
@@ -805,6 +845,7 @@ def calibrate_cmd(
         "indulgent : les deux chiffres ne disent pas la meme chose.[/]"
     )
     console.print(
+        "[dim]Reference : annotations humaines.[/]" if human else
         f"[dim]Reference : {escape(reference)} (deterministe, derivee des reponses gold). "
         "Les valeurs sont aussi ecrites dans `annotations` sous l'annotateur "
         "`ground_truth`.[/]"
@@ -843,7 +884,7 @@ def leaderboard_cmd(
 
 
 @app.command()
-def embed(text: str, model: str = "nomic-embed-text:latest") -> None:
+def embed(text: str, model: str = "embed") -> None:
     """Calcule un embedding — sert a verifier la dimension d'un modele."""
 
     async def _run() -> None:
@@ -855,5 +896,15 @@ def embed(text: str, model: str = "nomic-embed-text:latest") -> None:
     asyncio.run(_run())
 
 
+def main() -> None:
+    """Point d'entree. Les ValueError du banc s'adressent a l'utilisateur
+    (modele absent, run introuvable, index perime) : une ligne, pas une trace."""
+    try:
+        app()
+    except ValueError as exc:
+        console.print(f"[red]Erreur :[/] {escape(str(exc))}")
+        raise SystemExit(1) from exc
+
+
 if __name__ == "__main__":
-    app()
+    main()
