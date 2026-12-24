@@ -161,11 +161,14 @@ prouver une égalité. Chaque conclusion et la décision à prendre :
 
 **Ensuite, sur vos données :**
 
-1. Remplacer les variantes de `mes-essais.yml` par votre question, un seul changement par
+1. À chaque changement des documents, reconstruire l'index avant de relancer une campagne :
+   `uv run ragbench index configs/mes-essais.yml:depart --dataset mes-donnees --force`.
+2. Remplacer les variantes de `mes-essais.yml` par votre question, un seul changement par
    variante.
-2. Garder des questions pour conclure : `--sample 200 --test 200` au chargement. Régler sur les
-   premières, puis relancer les deux finalistes avec `--split test`.
-3. Un juge n'est utile que pour ce que `contains` ne voit pas. Le vérifier d'abord :
+3. Garder des questions pour conclure : `--sample 200 --test 200` au chargement. Régler sur les
+   premières, puis relancer les deux finalistes :
+   `uv run ragbench run configs/mes-essais.yml:depart --dataset mes-donnees --split test`.
+4. Un juge n'est utile que pour ce que `contains` ne voit pas. Le vérifier d'abord :
 
 ```bash
 uv run ragbench eval run 1 -e native.claims -o judge=gemma-4-e4b -o max_samples=100
