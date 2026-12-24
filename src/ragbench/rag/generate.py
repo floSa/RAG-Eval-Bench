@@ -40,6 +40,17 @@ _ABSTAIN_PATTERNS = [
     re.compile(r"\bprovided (context|text|documents?) does not\b", re.IGNORECASE),
     re.compile(r"\bthere is no (information|mention|reference|article)\b", re.IGNORECASE),
     re.compile(r"\bit is impossible to (determine|answer|tell)\b", re.IGNORECASE),
+    # Corpus francais.
+    re.compile(r"\bje ne (sais|peux) pas\b", re.IGNORECASE),
+    re.compile(
+        r"\b(contexte|texte|documents?|passages?|extraits?)( fournis?)? ne "
+        r"(contien(t|nent)|mentionnent?|pr[ée]cisent?|permet(tent)?|indiquent?|fourni(t|ssent)) pas\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\bpas assez d['\u2019 ]*informations?\b", re.IGNORECASE),
+    re.compile(
+        r"\baucune information (dans|sur|n['\u2019]est (fournie|disponible|mentionn))", re.IGNORECASE
+    ),
     re.compile(r"\bno (information|details?) (is |are )?(available|provided|given)\b", re.IGNORECASE),
 ]
 

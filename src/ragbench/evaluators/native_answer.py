@@ -30,7 +30,7 @@ from .base import EvalContext, Score, is_outage, register
 
 _ARTICLES = re.compile(r"\b(a|an|the)\b", re.IGNORECASE)
 _PUNCT = str.maketrans("", "", string.punctuation)
-_YES_NO = {"yes", "no"}
+_YES_NO = {"yes", "no", "oui", "non"}
 
 
 def normalize(text: str | None) -> str:

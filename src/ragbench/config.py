@@ -47,6 +47,11 @@ class ChunkingConfig(_Frozen):
     # Observe sur le pilote : c'est la cause principale des abstentions, pas
     # la qualite du retrieval.
     #
+    # Langue des documents pour la recherche par mots (dictionnaires fournis par
+    # PostgreSQL) et le comptage des mots-outils. « simple » : aucune racine.
+    language: Literal[
+        "english", "french", "german", "spanish", "italian", "portuguese", "dutch", "simple"
+    ] = "english"
     # Champs resolus depuis documents.title et documents.metadata. Liste vide
     # = aucun en-tete (temoin utile : il mesure exactement ce que l'en-tete
     # apporte).
@@ -190,6 +195,7 @@ class ModelConfig(_Frozen):
 # ajoute desormais doit etre declare ici, avec la valeur qui reproduit le
 # comportement d'avant son ajout.
 NEUTRAL_ADDITIONS: dict[tuple[str, str], Any] = {
+    ("chunking", "language"): "english",
     ("retrieval", "rerank_model"): None,
     ("retrieval", "query_decompose"): False,
     ("retrieval", "max_sub_queries"): 3,
@@ -230,7 +236,7 @@ class PipelineConfig(_Frozen):
         index : on ne reindexe pas 600 documents pour changer un k.
         """
         payload = {
-            "chunking": self.chunking.model_dump(),
+            "chunking": self.payload()["chunking"],
             "embedder": self.models.embedder,
         }
         canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))

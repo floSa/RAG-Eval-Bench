@@ -139,7 +139,7 @@ async def ensure_index(
         for p, vec in zip(pending, vectors, strict=True):
             p["embedding"] = vec
 
-        db.insert_chunks(conn, index_id, pending)
+        db.insert_chunks(conn, index_id, pending, language=cfg.chunking.language)
         conn.commit()
         total_chunks += len(pending)
 

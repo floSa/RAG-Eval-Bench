@@ -60,6 +60,7 @@ def question_curve(
     ks: Iterable[int],
     *,
     nugget_threshold: float = 0.6,
+    language: str = "english",
 ) -> dict[int, dict[str, float | None]]:
     """Metriques d'une question pour chaque prefixe de k passages.
 
@@ -83,7 +84,9 @@ def question_curve(
         }
         if facts:
             passages = [c["text"] for c in prefix]
-            supported = [lexical_support(f, passages, nugget_threshold)[0] for f in facts]
+            supported = [
+                lexical_support(f, passages, nugget_threshold, language)[0] for f in facts
+            ]
             recall = sum(supported) / len(facts)
             row["nugget_recall"] = recall
             row["nugget_full_coverage"] = 1.0 if recall >= 0.999 else 0.0
@@ -288,6 +291,7 @@ async def recall_curve(
                             q["gold_evidence"],
                             ks,
                             nugget_threshold=nugget_threshold,
+                            language=cfg.chunking.language,
                         )
                         async with lock:
                             per_question[q["id"]] = row
