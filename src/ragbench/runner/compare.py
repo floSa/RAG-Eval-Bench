@@ -321,6 +321,14 @@ def human_labels(conn, run_id: int) -> dict[int, float]:
     return {r["question_id"]: float(r["value"]) for r in rows}
 
 
+def is_judge(evaluator: str) -> bool:
+    """Un modele a-t-il donne ces notes ? recall@k ou mrr n'ont pas d'opinion
+    sur la reponse : les calibrer les declarait « faibles »."""
+    return evaluator.partition("@")[0] in {"ragas", "deepeval", "native.claims"} or (
+        evaluator.startswith("native.nuggets@")
+    )
+
+
 def calibrate(
     run_id: int,
     *,
@@ -389,7 +397,10 @@ def calibrate(
         out: list[Calibration] = []
 
         for evaluator, metric, _ in candidates:
-            if (evaluator, metric) == reference:
+            if (evaluator, metric) == reference or not (
+                is_judge(evaluator)
+                or (evaluator, metric) in {("native.answer", m) for m in ("contains", "em", "token_f1")}
+            ):
                 continue
             series = metric_series(conn, run_id, evaluator, metric)
             ref_values, judge_values, _ = ref_series.aligned_with(series)
