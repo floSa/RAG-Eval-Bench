@@ -425,4 +425,4 @@ Sections d'honnêteté, à lire avant d'extrapoler.
   pour un corpus de presse anglophone avec des questions multi-hop citant leurs sources.
   Le lexical qui bat le dense est très probablement un effet de ce corpus précis.
 - **Le multilingue.** La recherche plein-texte est configurée en anglais
-  (`to_tsvector('english', …)`).
+  (réglage `chunking.language`, `english` ici).

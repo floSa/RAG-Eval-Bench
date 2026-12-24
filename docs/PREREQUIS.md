@@ -11,10 +11,8 @@ reste.
 ## 1. Ce que le banc évalue
 
 - Le banc évalue **son propre pipeline** : découpage, indexation, recherche, génération.
-- Il **ne se branche pas** sur un RAG existant pour noter ses réponses.
-- Pour évaluer un autre RAG, il faut le **reproduire** sous forme de configuration
-  (`configs/*.yml`).
-- L'import des réponses d'un RAG externe n'existe pas encore. Il est prévu.
+- Il **ne se branche pas** sur un RAG existant. Pour noter une application déjà en service
+  en appelant ses adresses HTTP : [RAG-Evaluation](https://github.com/floSa/RAG-Evaluation).
 
 ---
 
@@ -22,18 +20,17 @@ reste.
 
 | Élément | Statut | Ce qu'il permet de mesurer | Sans lui |
 |---|---|---|---|
-| **Documents** (identifiant, titre, texte, métadonnées) | Obligatoire | Tout | Rien ne tourne |
+| **Documents** en `.md` ou `.txt` (convertir les PDF et Word avant) | Obligatoire | Tout | Rien ne tourne |
 | **Questions** | Obligatoire | Tout | Rien ne tourne |
 | **Réponse de référence courte** par question | Fortement recommandé | `contains`, `em`, `token_f1` et calibration des juges | Il ne reste que des juges LLM non calibrables |
-| **Passage attendu** (`gold_evidence`) | Recommandé | `recall@k`, `nDCG@k`, `mrr` : l'échec vient-il de la recherche ou de la génération ? | Les deux causes restent indiscernables |
+| **Passage attendu** (colonnes `document` et `fait`) | Recommandé | `recall@k`, `nDCG@k`, `mrr` : l'échec vient-il de la recherche ou de la génération ? | Les deux causes restent indiscernables |
 | **Questions sans réponse** (20 à 30 %) | Recommandé | Le rejet correct : savoir dire « je ne sais pas » | L'abstention n'est jamais mesurée |
-| **Type de question** (`question_type`) | Optionnel | Échantillon stratifié, analyse par type | Tout est regroupé |
+| **Type de question** (colonne `type`) | Optionnel | Échantillon stratifié, analyse par type | Tout est regroupé |
 
 Précisions :
 
-- Une liste `gold_evidence` **vide** signifie « question sans réponse dans le corpus ».
-- Un corpus sans vérité terrain de recherche doit le déclarer :
-  `metadata["has_gold_evidence"] = False`.
+- Une question **sans document** signifie « le corpus ne contient pas la réponse ».
+- Si aucune question n'a de document, le banc ne note pas la recherche.
 - Les réponses de référence doivent rester **courtes**. `contains` compte faux une
   réponse correcte donnée sous forme abrégée.
 - Le format exact est décrit dans [BRANCHER-SES-DONNEES.md](BRANCHER-SES-DONNEES.md#1-charger-vos-documents-et-vos-questions).
@@ -76,10 +73,10 @@ uv run ragbench doctor
 
 ## 5. Liste de contrôle avant de lancer
 
-- [ ] Les documents ont un identifiant stable.
+- [ ] Les documents sont en `.md` ou `.txt`, et gardent le même nom de fichier.
 - [ ] Assez de questions pour l'écart cherché, en deux paquets, avec une réponse de référence courte.
-- [ ] 20 à 30 % de questions sans réponse, avec `gold_evidence` vide.
-- [ ] Les passages attendus sont renseignés, ou `has_gold_evidence = False` est déclaré.
+- [ ] 20 à 30 % de questions sans réponse, colonne `document` vide.
+- [ ] Le document attendu est renseigné pour les autres questions.
 - [ ] La fonctionnalité à tester s'active par configuration.
 - [ ] `ragbench doctor` ne signale aucune erreur.
 - [ ] Un expert est disponible pour relire une centaine de jugements.
