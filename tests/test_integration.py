@@ -1,0 +1,123 @@
+"""Campagnes entieres : vraie base PostgreSQL, faux service LLM.
+
+    docker run -d --rm --name ragbench-test -p 127.0.0.1:55432:5432 \\
+      -e POSTGRES_PASSWORD=postgres pgvector/pgvector:pg17
+    RAGBENCH_TEST_DB_PORT=55432 uv run pytest tests/test_integration.py
+
+Ignores sans RAGBENCH_TEST_DB_PORT : la base visee est EFFACEE a chaque
+session, elle ne doit jamais etre deduite d'un .env.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+
+import psycopg
+import pytest
+from corpus_fictif import ecrire
+from faux_llm import FauxLLM
+from typer.testing import CliRunner
+
+from ragbench import db, runner
+from ragbench.config import PipelineConfig
+from ragbench.settings import Settings
+
+PORT = os.environ.get("RAGBENCH_TEST_DB_PORT")
+pytestmark = pytest.mark.skipif(not PORT, reason="RAGBENCH_TEST_DB_PORT non defini")
+
+JEU = "multihop-rag"
+
+
+@pytest.fixture(scope="module")
+def llm():
+    serveur = FauxLLM().demarrer()
+    yield serveur
+    serveur.shutdown()
+
+
+@pytest.fixture(scope="module")
+def cfg(llm):
+    return Settings(
+        db_host="127.0.0.1", db_port=int(PORT), db_user="postgres",
+        db_password=os.environ.get("RAGBENCH_TEST_DB_PASSWORD", "postgres"),
+        db_name="ragbench_test", llm_base_url=llm.url, llm_api_key="x",
+        llm_max_retries=1, llm_timeout_s=20,
+    )
+
+
+@pytest.fixture(scope="module")
+def cli(cfg, tmp_path_factory):
+    """Lance la vraie ligne de commande contre la base d'essai."""
+    with psycopg.connect(cfg.admin_dsn, autocommit=True) as conn:
+        conn.execute("DROP DATABASE IF EXISTS ragbench_test WITH (FORCE)")
+    patch = pytest.MonkeyPatch()
+    for module in ("db", "llm", "cli", "runner.campaign", "runner.evaluate",
+                   "runner.compare", "runner.diagnose"):
+        cible = __import__(f"ragbench.{module}", fromlist=["x"])
+        nom = "default_settings" if hasattr(cible, "default_settings") else "settings"
+        patch.setattr(cible, nom, cfg)
+    from ragbench.cli import app
+
+    def lancer(*args, code=0):
+        resultat = CliRunner().invoke(app, [str(a) for a in args], env={"COLUMNS": "200"})
+        assert resultat.exit_code == code, resultat.output
+        return resultat.output
+
+    lancer("db", "init")
+    brut = tmp_path_factory.mktemp("brut")
+    ecrire(brut)
+    lancer("dataset", "load", JEU, "--raw-dir", brut)
+    lancer.brut = brut
+    yield lancer
+    patch.undo()
+
+
+def config(name, **retrieval):
+    return PipelineConfig(name=name, retrieval={"mode": "hybrid", **retrieval})
+
+
+def campagne(cfg, pipeline, **kw):
+    return asyncio.run(runner.run_campaign(pipeline, dataset_name=JEU, settings=cfg, **kw))
+
+
+def noter(cfg, run_id, *evaluateurs, **options):
+    noms = list(evaluateurs) or ["native.ir", "native.answer", "native.nuggets"]
+    return asyncio.run(runner.evaluate_run(run_id, noms, settings=cfg, options=options))
+
+
+@pytest.fixture(scope="module")
+def runs(cli, cfg):
+    """Cinq passages contre un seul : on sait d'avance qui gagne."""
+    out = {}
+    for nom, k in (("k5", 5), ("k1", 1)):
+        out[nom] = campagne(cfg, config(nom, top_k=k)).run_id
+        noter(cfg, out[nom])
+    return out
+
+
+def scores(cfg, run_id, evaluateur):
+    with db.connect(cfg) as conn:
+        return conn.execute(
+            "SELECT metric, question_id, value, detail FROM scores "
+            "WHERE run_id = %s AND evaluator = %s", (run_id, evaluateur)
+        ).fetchall()
+
+
+def test_la_meilleure_configuration_gagne(runs, cfg):
+    res = runner.compare(runs["k1"], runs["k5"], evaluator="native.nuggets",
+                         metric="nugget_recall", settings=cfg)
+    assert res.comparison.significant and res.comparison.delta > 0.2
+
+
+def test_renoter_ne_melange_pas_deux_reglages(runs, cfg):
+    """Un second passage sur 10 questions laissait en base les 70 notes du
+    reglage precedent, moyennees avec les nouvelles."""
+    noter(cfg, runs["k1"], "native.nuggets", nugget_threshold=0.99, max_samples=10)
+    lignes = [s for s in scores(cfg, runs["k1"], "native.nuggets")
+              if s["metric"] == "nugget_recall"]
+    assert len(lignes) == 10
+    # Le mode juge a son propre nom : il n'ecrase plus la mesure lexicale.
+    noter(cfg, runs["k1"], "native.nuggets", nugget_mode="judge", max_samples=5)
+    assert len(scores(cfg, runs["k1"], "native.nuggets@chat")) >= 5
+    noter(cfg, runs["k1"], "native.nuggets")
