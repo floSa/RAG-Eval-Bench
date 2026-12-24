@@ -22,6 +22,7 @@ from typing import Any, Protocol
 
 from ..config import PipelineConfig
 from ..llm import LLMClient
+from ..rag.generate import CONFIG_FAULTS
 
 
 @dataclass
@@ -32,6 +33,17 @@ class Score:
     # Trace du jugement. Sans elle un score de 0.62 est ininterpretable et
     # le drill-down sur les echecs est impossible.
     detail: dict[str, Any] = field(default_factory=dict)
+
+
+def is_outage(prediction: dict[str, Any]) -> bool:
+    """La question n'a pas eu de reponse parce que l'infrastructure a lache.
+
+    Une panne (service arrete, delai depasse) ne dit rien de la configuration :
+    la noter 0 ferait perdre une comparaison a cause du serveur. Une reponse
+    vide ou coupee vient au contraire des reglages (max_tokens) : elle compte.
+    """
+    error = prediction.get("error")
+    return bool(error) and not str(error).startswith(CONFIG_FAULTS)
 
 
 @dataclass
@@ -56,12 +68,26 @@ class EvalContext:
 
         Les questions sans reponse (null_query) faussent toute metrique de
         retrieval : leur recall est indefini, pas nul. Elles sont evaluees
-        a part, sur l'abstention.
+        a part, sur l'abstention. Une panne survenue AVANT la recherche ne
+        laisse aucun passage a noter : elle est ecartee, pas notee 0.
         """
-        return [p for p in self.predictions if p.get("gold_evidence")]
+        return [
+            p for p in self.predictions
+            if p.get("gold_evidence") and (p.get("contexts") or not is_outage(p))
+        ]
 
     def unanswerable(self) -> list[dict[str, Any]]:
-        return [p for p in self.predictions if not p.get("gold_evidence")]
+        """Questions dont la bonne reponse est « je ne sais pas ».
+
+        Un jeu sans passages de reference (has_gold_evidence=False) ne peut pas
+        les reconnaitre a leur liste vide : c'est alors l'absence de reponse
+        attendue qui les designe.
+        """
+        annotated = self.dataset_metadata.get("has_gold_evidence", True)
+        return [
+            p for p in self.predictions
+            if not p.get("gold_evidence") and (annotated or not p.get("gold_answer"))
+        ]
 
 
 def align_by_input(

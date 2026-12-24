@@ -25,9 +25,8 @@ from __future__ import annotations
 import re
 import string
 from collections import Counter
-from typing import Any
 
-from .base import EvalContext, Score, register
+from .base import EvalContext, Score, is_outage, register
 
 _ARTICLES = re.compile(r"\b(a|an|the)\b", re.IGNORECASE)
 _PUNCT = str.maketrans("", "", string.punctuation)
@@ -101,14 +100,17 @@ class NativeAnswer:
         by_type: dict[str, list[float]] = {}
         gold_by_type: dict[str, list[str]] = {}
 
-        answerable_ids = {p["question_id"] for p in ctx.answerable()}
+        # Une panne n'est pas une mauvaise reponse : elle n'est pas notee.
+        predictions = [p for p in ctx.predictions if not is_outage(p)]
+        unanswerable = [p for p in ctx.unanswerable() if not is_outage(p)]
+        unanswerable_ids = {p["question_id"] for p in unanswerable}
 
-        for pred in ctx.predictions:
+        for pred in predictions:
             qid = pred["question_id"]
             gold = pred.get("gold_answer") or ""
             answer = pred.get("answer") or ""
             qtype = pred.get("question_type") or "unknown"
-            is_answerable = qid in answerable_ids
+            is_answerable = qid not in unanswerable_ids
 
             if is_answerable:
                 em = float(normalize(answer) == normalize(gold))
@@ -178,7 +180,6 @@ class NativeAnswer:
                 )
             )
 
-        unanswerable = ctx.unanswerable()
         if unanswerable:
             rate = sum(float(p.get("abstained", False)) for p in unanswerable) / len(unanswerable)
             out.append(
@@ -194,15 +195,3 @@ class NativeAnswer:
             )
 
         return out
-
-
-def summarize_answers(predictions: list[dict[str, Any]]) -> dict[str, Any]:
-    """Statistiques descriptives utilisees par le tableau de bord."""
-    lengths = [len(p.get("answer") or "") for p in predictions]
-    lengths.sort()
-    return {
-        "n": len(predictions),
-        "abstained": sum(1 for p in predictions if p.get("abstained")),
-        "errors": sum(1 for p in predictions if p.get("error")),
-        "median_answer_chars": lengths[len(lengths) // 2] if lengths else 0,
-    }

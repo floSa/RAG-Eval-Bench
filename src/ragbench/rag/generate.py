@@ -42,6 +42,10 @@ _ABSTAIN_PATTERNS = [
     re.compile(r"\bno (information|details?) (is |are )?(available|provided|given)\b", re.IGNORECASE),
 ]
 
+# Debut des erreurs dues aux REGLAGES (et non a une panne) : elles comptent
+# contre la configuration. Cf. evaluators.base.is_outage.
+CONFIG_FAULTS = ("reponse vide", "reponse coupee")
+
 _ABSTAIN_CLAUSE = (
     f"\nIf the context does not contain the answer, reply exactly: {ABSTAIN_TOKEN}\n"
 )
@@ -170,7 +174,7 @@ async def generate(
             answer="",
             abstained=False,
             elapsed_ms=int((time.perf_counter() - started) * 1000),
-            error=str(exc),
+            error=f"{type(exc).__name__}: {exc}",
         )
 
     answer = comp.text

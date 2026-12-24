@@ -11,7 +11,11 @@ import pytest
 from ragbench.config import PipelineConfig
 from ragbench.evaluators.base import EvalContext
 from ragbench.evaluators.native_answer import NativeAnswer
+from ragbench.evaluators.native_claims import NativeClaims
+from ragbench.evaluators.native_erag import NativeERAG
 from ragbench.evaluators.native_ir import NativeIR
+from ragbench.evaluators.native_nuggets import NativeNuggets
+from ragbench.llm import Completion
 
 
 def prediction(qid, *, docs=(), gold=(), answer="", gold_answer="", **extra):
@@ -80,3 +84,81 @@ def test_justesse_calculee_a_la_main():
     assert [par_question[q, "contains"] for q in (1, 2, 3, 4)] == [1, 0, 0, 0]
     assert agregats["accuracy"] == pytest.approx(0.25)
     assert agregats["negative_rejection_rate"] == 1
+
+
+PANNE = "APITimeoutError: Request timed out."
+
+
+def test_une_panne_n_est_pas_une_mauvaise_reponse():
+    """Un service arrete au milieu d'une campagne faisait perdre la
+    configuration en cours : chaque question en panne valait 0 partout."""
+    predictions = [
+        prediction(1, docs=["A"], gold=["A"], gold_answer="Valve", answer="Valve"),
+        prediction(2, gold=["A"], gold_answer="Valve", answer=None, error=PANNE),
+        # Panne apres la recherche : les passages restent notables.
+        prediction(3, docs=["A"], gold=["A"], gold_answer="Valve", answer="", error=PANNE),
+        prediction(4, answer=None, error=PANNE),
+    ]
+    recherche, _ = evaluer(NativeIR, predictions)
+    justesse, agregats = evaluer(NativeAnswer, predictions)
+    assert {q for q, _ in recherche} == {1, 3}
+    assert {q for q, _ in justesse} == {1}
+    assert agregats["accuracy"] == 1
+    assert "negative_rejection_rate" not in agregats
+
+
+def test_une_reponse_vide_compte_contre_la_configuration():
+    """max_tokens trop petit : c'est un reglage, donc un zero merite."""
+    vide = prediction(1, docs=["A"], gold=["A"], gold_answer="Valve", answer="",
+                      error="reponse vide : 512 tokens generes pour max_tokens=512")
+    justesse, _ = evaluer(NativeAnswer, [vide])
+    assert justesse[1, "contains"] == 0
+
+
+def test_jeu_sans_passages_de_reference():
+    """has_gold_evidence=False : les questions ont une reponse attendue, elles
+    ne doivent pas etre notees comme « sans reponse »."""
+    justesse, agregats = evaluer(
+        NativeAnswer,
+        [prediction(1, gold_answer="Valve", answer="Valve")],
+        metadata={"has_gold_evidence": False},
+    )
+    assert justesse[1, "contains"] == 1
+    assert "negative_rejection_rate" not in agregats
+
+
+class FauxJuge:
+    """Rend les textes donnes, dans l'ordre des appels. None = appel en echec."""
+
+    def __init__(self, *lots):
+        self.lots = list(lots)
+
+    async def complete_many(self, prompts, **_):
+        lot = self.lots.pop(0)
+        assert len(lot) == len(prompts)
+        return [None if t is None else Completion(t, "faux", 1) for t in lot]
+
+
+def test_fidelite_calculee_a_la_main():
+    """Quatre affirmations : soutenue, soutenue en gras, non soutenue,
+    verdict illisible. Precision = 2 / 3 verdicts lisibles."""
+    affirmations = "\n".join(f"- affirmation numero {i} assez longue" for i in range(4))
+    juge = FauxJuge(
+        [affirmations],
+        ["- la reference tient en une phrase"],
+        ["SUPPORTED", "**SUPPORTED**", "NOT SUPPORTED", "maybe"],
+        ["SUPPORTED"],
+    )
+    par_question, _ = evaluer(NativeClaims, [prediction(1, docs=["A"], answer="r")], llm=juge)
+    assert par_question[1, "claim_precision"] == pytest.approx(2 / 3)
+    assert par_question[1, "claim_recall"] == 1
+
+
+def test_juge_en_panne_donne_une_absence_pas_un_zero():
+    fait = [{"document_external_id": "A", "fact": "un fait"}]
+    p = prediction(1, docs=["A"], gold=["A"], gold_answer="Valve", answer="Valve")
+    p["gold_evidence"] = fait
+    pepites, _ = evaluer(NativeNuggets, [p], llm=FauxJuge([None]), nugget_mode="judge")
+    utilite, _ = evaluer(NativeERAG, [p], llm=FauxJuge([None]))
+    assert pepites[1, "nugget_recall"] is None
+    assert utilite == {}

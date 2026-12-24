@@ -94,6 +94,7 @@ class NativeNuggets:
 
         out: list[Score] = []
         recalls: list[float] = []
+        n_unjudged = 0
 
         for pred in scored:
             qid = pred["question_id"]
@@ -113,6 +114,10 @@ class NativeNuggets:
 
             if mode == "judge":
                 supported = await self._judge(ctx, facts, passages)
+                if supported is None:
+                    n_unjudged += 1
+                    out.append(Score("nugget_recall", None, qid, {"unparsed": True}))
+                    continue
             else:
                 supported = [lexical_support(f, passages, threshold)[0] for f in facts]
 
@@ -145,6 +150,7 @@ class NativeNuggets:
                     None,
                     {
                         "n": len(recalls),
+                        "n_unjudged": n_unjudged,
                         "mode": mode,
                         "note": "part des faits de reference couverts par les passages remontes",
                     },
@@ -165,11 +171,11 @@ class NativeNuggets:
 
     async def _judge(
         self, ctx: EvalContext, facts: list[str], passages: list[str]
-    ) -> list[bool]:
-        """Un appel par (fait, passage), jusqu'au premier verdict positif.
+    ) -> list[bool] | None:
+        """Un appel par fait, tous les passages reunis dans le meme prompt.
 
-        Cout : jusqu'a n_facts x n_passages appels par question. C'est le
-        mode le plus cher du banc, d'ou `max_samples`.
+        None si un appel a echoue : la question est alors ecartee, un service
+        en panne ne doit pas se lire comme des faits absents.
         """
         joined = "\n\n".join(p[:1500] for p in passages)
         prompts = [_JUDGE_PROMPT.format(fact=f[:800], passage=joined) for f in facts]
@@ -181,6 +187,8 @@ class NativeNuggets:
             max_tokens=4,
             thinking=False,
         )
+        if any(c is None for c in completions):
+            return None
         # Un verdict illisible est compte NON couvert : l'alternative
         # surestimerait la couverture des cas justement les plus ambigus.
         return [

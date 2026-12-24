@@ -6,15 +6,11 @@ directement contre le service LLM local, sans la chaine de dependances de
 RAGChecker (RefChecker, modeles spacy, litellm).
 
 L'apport unique par rapport a Ragas : ce n'est pas un score de fidelite, ce
-sont TROIS chiffres qui designent le coupable.
+sont DEUX chiffres qui designent le coupable.
 
     claim_precision   part des affirmations de la reponse qui sont
                       soutenues par les passages remontes.
                       Basse -> le GENERATEUR invente.
-
-    context_utilization  part des affirmations soutenues qui viennent
-                      effectivement du contexte plutot que de la memoire
-                      du modele.
 
     claim_recall      part des affirmations de la reponse de reference
                       presentes dans la reponse produite.
@@ -22,7 +18,7 @@ sont TROIS chiffres qui designent le coupable.
                       -> le RETRIEVAL n'a pas remonte de quoi repondre.
 
 Un score global de fidelite ne permet pas de choisir entre « changer le
-prompt » et « changer le retriever ». Ces trois-la, si.
+prompt » et « changer le retriever ». Ces deux-la, si.
 
 Limite assumee : l'extraction de claims et la verification passent par le
 juge, donc heritent de ses biais. La proportion de sorties non parsables
@@ -63,6 +59,23 @@ NEUTRAL     - the passages neither support nor contradict the claim
 
 Answer:"""
 
+_NEGATED = re.compile(r"\bNOT\s+SUPPORTED\b|\bUNSUPPORTED\b")
+_LABEL = re.compile(r"\b(SUPPORTED|CONTRADICTED|NEUTRAL)\b")
+
+
+def parse_label(completion: Any) -> str:
+    """Verdict du juge, ou UNPARSED (appel en echec, texte sans verdict).
+
+    « **SUPPORTED** » est un verdict : le compter faux parce qu'il est en gras
+    noterait la mise en forme du juge.
+    """
+    text = completion.text.upper() if completion else ""
+    if _NEGATED.search(text):
+        return "NEUTRAL"
+    match = _LABEL.search(text)
+    return match.group(1) if match else "UNPARSED"
+
+
 _LINE = re.compile(r"^\s*[-*•]\s*(.+?)\s*$", re.MULTILINE)
 
 
@@ -73,7 +86,7 @@ def parse_claims(text: str, *, max_claims: int = 12) -> list[str]:
     tantot en lignes nues, parfois avec un preambule. Exiger un format
     strict transformerait une variation de style en score de zero.
     """
-    if not text or text.strip().upper().startswith("NONE"):
+    if not text or text.strip().strip("-*. ").upper() == "NONE":
         return []
 
     claims = [m.group(1).strip() for m in _LINE.finditer(text)]
@@ -125,7 +138,6 @@ class NativeClaims:
         out: list[Score] = []
         precisions: list[float] = []
         recalls: list[float] = []
-        utilizations: list[float] = []
         n_unparsed = 0
 
         for prediction, answer_raw, gold_raw in zip(usable, answer_extractions, gold_extractions, strict=True):
@@ -155,13 +167,10 @@ class NativeClaims:
                 ],
                 model=model, role="judge", temperature=0.0, max_tokens=6, thinking=False,
             )
-            labels = [
-                (v.text.strip().upper().split()[0] if v and v.text.strip() else "UNPARSED")
-                for v in verdicts
-            ]
-            supported = sum(1 for label in labels if label.startswith("SUPPORTED"))
-            contradicted = sum(1 for label in labels if label.startswith("CONTRADICTED"))
-            judged = sum(1 for label in labels if label != "UNPARSED")
+            labels = [parse_label(v) for v in verdicts]
+            supported = labels.count("SUPPORTED")
+            contradicted = labels.count("CONTRADICTED")
+            judged = len(labels) - labels.count("UNPARSED")
 
             precision = supported / judged if judged else None
             if precision is not None:
@@ -178,17 +187,11 @@ class NativeClaims:
                         # d'hallucination : le contexte dit l'inverse.
                         "contradicted_claims": [
                             c[:200] for c, label in zip(answer_claims, labels, strict=True)
-                            if label.startswith("CONTRADICTED")
+                            if label == "CONTRADICTED"
                         ][:3],
                     },
                 )
             )
-
-            if judged:
-                utilizations.append(supported / len(answer_claims))
-                out.append(
-                    Score("context_utilization", supported / len(answer_claims), qid)
-                )
 
             # --- 3. les claims de reference sont-elles dans la reponse ? ---
             if gold_claims:
@@ -201,10 +204,11 @@ class NativeClaims:
                     ],
                     model=model, role="judge", temperature=0.0, max_tokens=6, thinking=False,
                 )
-                covered = sum(
-                    1 for v in gold_verdicts
-                    if v and v.text.strip().upper().startswith("SUPPORTED")
-                )
+                gold_labels = [parse_label(v) for v in gold_verdicts]
+                if "UNPARSED" in gold_labels:
+                    out.append(Score("claim_recall", None, qid, {"unparsed": True}))
+                    continue
+                covered = gold_labels.count("SUPPORTED")
                 recall = covered / len(gold_claims)
                 recalls.append(recall)
                 out.append(
@@ -224,7 +228,6 @@ class NativeClaims:
         for name, values in [
             ("claim_precision", precisions),
             ("claim_recall", recalls),
-            ("context_utilization", utilizations),
         ]:
             out.append(
                 Score(
