@@ -17,10 +17,10 @@
 | Lire et comprendre mes résultats | [docs/METHODOLOGIE.md](docs/METHODOLOGIE.md) |
 | Comprendre un mot | [docs/GLOSSAIRE.md](docs/GLOSSAIRE.md) |
 
-**Deux branches, même code.** `main` (celle-ci) explique le banc sur un corpus public, avec
-les mesures faites et leur lecture : c'est là qu'on apprend.
-[`outil`](https://github.com/floSa/RAG-Eval-Bench/tree/outil) est la version à prendre pour
-régler un RAG sur ses propres documents : sans ces résultats, avec le mode d'emploi en premier.
+**Deux branches, même code.** `outil` (celle-ci) est la version à prendre pour régler un RAG
+sur ses propres documents : le mode d'emploi, sans résultats d'un autre corpus.
+[`main`](https://github.com/floSa/RAG-Eval-Bench/tree/main) explique le banc sur un corpus
+public, avec les mesures faites et leur lecture : c'est là qu'on apprend.
 
 ---
 
@@ -120,16 +120,17 @@ avant toute campagne.
 Première campagne :
 
 ```bash
-uv run ragbench dataset load mon-corpus --sample 200 --test 200
-uv run ragbench run configs/baseline.yml --dataset mon-corpus
+uv run ragbench dataset load mes-donnees --raw-dir exemples/mes-donnees
+uv run ragbench run configs/mes-essais.yml --matrix --dataset mes-donnees
 uv run ragbench runs
 uv run ragbench eval run 1
-uv run ragbench show 1
+uv run ragbench eval run 2
+uv run ragbench compare 1 2
 ```
 
-`mon-corpus` est le chargeur que vous écrivez pour vos documents :
-[docs/BRANCHER-SES-DONNEES.md](docs/BRANCHER-SES-DONNEES.md). `--sample` donne les questions
-pour régler, `--test` celles qu'on garde pour conclure.
+Cet exemple fictif compare un réglage de départ à une variante volontairement moins bonne.
+Pour vos données : un dossier de fichiers texte et un tableau de questions, expliqués dans
+[docs/BRANCHER-SES-DONNEES.md](docs/BRANCHER-SES-DONNEES.md).
 
 | Accès | URL | Lancement |
 |---|---|---|
@@ -175,7 +176,7 @@ Une matrice d'expérience déclare une `base` et des `variants` fusionnés en pr
 
 ```bash
 uv run ragbench config matrix configs/experiments/retrieval.yml
-uv run ragbench run configs/experiments/retrieval.yml --matrix --dataset multihop-rag
+uv run ragbench run configs/experiments/retrieval.yml --matrix --dataset mes-donnees
 ```
 
 ---
