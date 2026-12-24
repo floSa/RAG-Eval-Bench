@@ -159,6 +159,26 @@ def test_le_tableau_de_bord_ne_prend_pas_la_reference_pour_un_humain(runs, cfg):
     assert accord["native.answer/contains"].raw_agreement == pytest.approx(0.7)
 
 
+def test_filtre_du_tableau_de_bord_sur_un_run_a_un_passage(runs, cfg):
+    """Il cherchait recall@5, absent ici, et montrait alors tout le jeu."""
+    from streamlit.testing.v1 import AppTest
+
+    par_metrique = {
+        m: {s["question_id"]: s["value"] for s in scores(cfg, runs["k1"], evaluateur)
+            if s["metric"] == m}
+        for evaluateur, m in (("native.ir", "recall@1"), ("native.answer", "contains"))
+    }
+    attendu = sum(v >= 0.99 and par_metrique["contains"][q] < 0.5
+                  for q, v in par_metrique["recall@1"].items())
+
+    app = AppTest.from_file(str(PAGE), default_timeout=60).run()
+    app.selectbox(key="fail_run").set_value(runs["k1"]).run()
+    filtre = next(r for r in app.radio if r.label == "Filtre")
+    filtre.set_value(next(o for o in filtre.options if o.startswith("Retrieval OK"))).run()
+    assert not app.exception
+    assert any(c.value == f"{attendu} question(s) sur 96" for c in app.caption)
+
+
 def test_corpus_modifie_index_refuse_puis_reconstruit(cli, cfg, llm, tmp_path):
     """Apres un rechargement, l'index gardait les anciens passages : la
     campagne evaluait un corpus qui n'existait plus."""

@@ -182,7 +182,11 @@ with tab_failures:
         # Le tri par defaut isole les cas les plus instructifs : le retrieval a
         # trouve les bons documents mais la reponse est fausse. C'est la que le
         # generateur est en cause, et nulle part ailleurs.
-        recall_col = next((c for c in score_columns if c.endswith("recall@5")), None)
+        # Le plus grand k note : un run a trois passages n'a pas de recall@5.
+        recall_col = max(
+            (c for c in score_columns if c.startswith("native.ir/recall@")),
+            key=lambda c: int(c.split("@")[1]), default=None,
+        )
         correct_col = next((c for c in score_columns if c.endswith("contains")), None)
 
         mode = st.radio(
@@ -198,9 +202,12 @@ with tab_failures:
         )
 
         view = frame
-        if mode.startswith("Retrieval OK") and recall_col and correct_col:
+        if mode.startswith("Retrieval") and not (recall_col and correct_col):
+            st.warning("Filtre impossible : ce run n'a pas de note recall@k et contains.")
+            view = frame.iloc[0:0]
+        elif mode.startswith("Retrieval OK"):
             view = frame[(frame[recall_col] >= 0.99) & (frame[correct_col] < 0.5)]
-        elif mode.startswith("Retrieval en echec") and recall_col:
+        elif mode.startswith("Retrieval en echec"):
             view = frame[frame[recall_col] < 0.5]
         elif mode.startswith("Abstentions"):
             view = frame[frame["abstenu"] & ~frame["sans_reponse"]]
